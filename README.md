@@ -4,7 +4,7 @@ hands-free voice notes for tradespeople: speak a short note on the job, get a st
 
 ## How it works
 
-press the button or say the wake word -> record -> speech-to-text -> small language model -> structured record -> confirm with the button -> daily report
+hold the button and talk -> speech-to-text -> small language model -> structured records -> review on the dashboard -> daily report
 
 ## Hardware
 
