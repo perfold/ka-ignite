@@ -1,0 +1,7 @@
+[project]
+name = "ka-ignite"
+version = "0.1.0"
+description = "hands-free voice notes for tradespeople, runs on a raspberry pi 5"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = []
