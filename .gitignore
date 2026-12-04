@@ -1,0 +1,13 @@
+# local data: recordings, photos, database. private and large, never commit
+data/
+
+# downloaded model weights, too big for git, fetched by setup scripts
+models/
+
+# python
+.venv/
+__pycache__/
+*.pyc
+
+# secrets
+.env
