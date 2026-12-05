@@ -6,7 +6,16 @@ Instructions for coding agents working in this repo. Read this before changing a
 
 A wearable prototype for tradespeople. The worker speaks a short note ("need two more boxes of 6x60 screws", "bathroom tiling done, three and a half hours"). The device turns it into structured records, someone reviews and confirms them on the dashboard, and confirmed records become an end-of-day report.
 
-There is no screen, LED or speaker on the device. The worker interacts through the mic, one hold-to-talk button (recording runs only while it is held) and the camera. Don't build display UI for the device; screens only exist on the dashboard.
+The worker uses the device through:
+
+- **Button:** press once to start recording, press again to stop. Recording also stops on its own after a few seconds of silence, picked up by the voice activity detector.
+- **Vibration motor:** buzzes once when recording starts and twice when it stops, so the worker knows without looking.
+- **LED:** on while recording.
+- **Screen:** a Joy-IT RB-TFT1.8 (1.8 inch colour TFT, 128x160 pixels, ST7735R controller, SPI, 3.3 V). Shows what the device is doing (ready, recording, working) and the records from the last note. Reviewing and confirming still happen on the dashboard, not on the device.
+- **Mic:** an analog mic read by a Raspberry Pi Pico 2 W, which passes the audio to the Pi over USB, since the Pi 5 has no analog input. Planned, not confirmed yet.
+- **Camera:** photos attached to a note, see Flow below.
+
+There is no speaker.
 
 Target hardware is a Raspberry Pi 5 (8 GB, arm64). This is a hackathon prototype: prefer simple, working code over abstractions.
 
@@ -26,7 +35,8 @@ Target hardware is a Raspberry Pi 5 (8 GB, arm64). This is a hackathon prototype
 | ----------- | ----------------------------------------------------------------------------------------- |
 | `shared/`   | the record schema (`schema.sql`), used by every part                                      |
 | `pipeline/` | audio in -> pending record: wake word, voice activity detection, speech-to-text, LLM     |
-| `device/`   | hardware access on the Pi: mic, hold-to-talk button, camera                               |
+| `device/`   | hardware access on the Pi: mic (through the Pico), button, LED, vibration motor, camera   |
+| `screen/`   | the screen on the device: shows the device state and the last note's records              |
 | `outputs/`  | review and confirm on the dashboard, daily report, order list                             |
 | `eval/`     | test notes, benchmarks, accuracy scoring                                                  |
 
@@ -72,6 +82,20 @@ Using the database:
 
 Changing the schema needs agreement from the whole team. Never change it on your own: tell your user what you need and why.
 
+## The screen
+
+- `screen/` only reads. It never writes to `records`.
+- The last note's records are the rows with the newest `note_id`.
+- How `pipeline/` tells the screen the live state (ready, recording, working) isn't decided yet. Until it is, build against fake states.
+
+## Hardware
+
+- The old `RPi.GPIO` library doesn't work on the Pi 5. Use `gpiozero` for pins, and check that any hardware library supports the Pi 5 before building on it.
+- Screen wiring, from Joy-IT's manual: VCC to 3.3 V, GND to GND, SCL to GPIO 11 (SCLK), SDA to GPIO 10 (MOSI), RS/DC to GPIO 25, RES to GPIO 24, CS to GPIO 8 (CE0).
+- SPI has to be turned on first (`sudo raspi-config`, Interface Options, SPI). That needs sudo, so ask your user to do it.
+- Joy-IT's example code uses `adafruit-circuitpython-rgb-display`. Add it with `uv add`, not pip.
+- GPIO 8, 10, 11, 24 and 25 belong to the screen. Use other pins for the button, LED and vibration motor, and list them here once they're wired.
+
 ## Measure every model step
 
 This project reports on-device timings. Every model step (wake word, voice activity detection, speech-to-text, LLM, image model) prints how long it took in milliseconds, e.g. `asr: 412 ms`. Keep benchmark scripts and results in `eval/`.
@@ -81,4 +105,4 @@ This project reports on-device timings. Every model step (wake word, voice activ
 - Small, readable modules. Each script runs with `uv run`.
 - Check prerequisites at startup (mic present, model downloaded, database exists) and fail early.
 - Error messages in plain English: what went wrong and how to fix it.
-- Text the worker hears or reads (spoken prompts, reports, dashboard) is short, plain and lowercase.
+- Text the worker hears or reads (screen, spoken prompts, reports, dashboard) is short, plain and lowercase.
