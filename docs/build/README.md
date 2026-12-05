@@ -14,16 +14,40 @@ Started (thanks Jon). Order: rail plate and mic pod first as a fit test, then bo
 
 ## 2. Bench-test the mic first
 
-This is the riskiest part, so test it on a breadboard before anything is soldered into the case.
+This is the riskiest part, so test it on a breadboard before anything is soldered into the case. Start with Minh's wiring: A to GP26 (pin 31), + to 3V3 OUT (pin 36), − to AGND (pin 33). Reading the sensor's schematic suggests it may need two extra resistors and 5 V. The check below shows for sure, and none of the fixes change the case.
 
-- Wire the DFR0034 to the Pico as in Minh's README: A to GP26 (pin 31), + to 3V3 OUT (pin 36), − to AGND (pin 33).
-- Pico code: sample GP26 at a steady rate using DMA, not a Python loop. Filter and downsample to 16 kHz on the Pico, then send 16-bit samples.
+### 2a. Check the signal level
+
+Flash MicroPython on the Pico and run this from Thonny. A plain Python loop is fine for this check, just not for recording.
+
+```python
+from machine import ADC
+import time
+
+adc = ADC(26)
+while True:
+    v = [adc.read_u16() * 3.3 / 65535 for _ in range(2000)]
+    print(f"min {min(v):.2f} V   avg {sum(v) / len(v):.2f} V   max {max(v):.2f} V")
+    time.sleep(0.2)
+```
+
+Watch the numbers while it's quiet, then while you talk at collar distance. Go down the table in order and recheck after each fix.
+
+| What you see | What it means | Fix |
+|---|---|---|
+| Quiet: avg near 0 V. Talking: min stays at 0 V | The signal sits at 0 V, so the Pico loses the lower half of every sound wave | Add a 10 kΩ resistor from 3V3 OUT (pin 36) to the signal wire, and a 1 kΩ resistor between the signal wire and GP26. Quiet should then read about 1.65 V |
+| Quiet: about 1.65 V. Talking: max barely gets above 1.8 V, min drops a lot | The amplifier clips because 3.3 V is too low for it | Move the sensor's + wire from 3V3 OUT (pin 36) to VSYS (pin 39), which carries 5 V. Not VBUS: that only has power while a USB cable is plugged in. With the 1 kΩ in place this is safe for the Pico |
+| Quiet: about 1.65 V. Talking: min and max spread out on both sides | Good | Nothing |
+| Talking: min reaches 0 V or max reaches 3.3 V | Too loud or too close | Hold the mic further away. The gain is fixed |
+
+### 2b. Record a test clip
+
+- Real Pico code: sample GP26 at a steady rate using DMA (C or Arduino, not a Python loop). Filter and downsample to 16 kHz on the Pico, then send 16-bit samples.
 - Why downsample on the Pico: the serial link at 921600 baud carries about 92 KB/s. 16 kHz audio needs 32 KB/s, raw 48 kHz would need 96 KB/s and doesn't fit.
 - For the bench test, sending over USB is fine. In the case it goes over the 4 serial wires.
 - Record 10 seconds of speech with the mic at collar distance, save it as a 16 kHz mono WAV and send it to Sherwin, who runs speech-to-text on it.
-- If it sounds clipped or crackly: the sensor's amplifier probably needs 5 V instead of 3.3 V, plus two resistors to re-centre the signal. The details are in `AGENTS.md` under Hardware.
 
-**Done when** speech-to-text gets a spoken test sentence right.
+**Done when** quiet reads about 1.65 V, talking spreads both ways without touching 0 or 3.3 V, and speech-to-text gets a spoken test sentence right. Write down which fixes you needed.
 
 ## 3. Add a heatsink
 
@@ -72,14 +96,15 @@ Follow steps 1 to 8 in Minh's README. Flash the Pico before the lid goes on (its
 
 ## 7. Send back
 
-- The final pin for every part, so they go into `AGENTS.md` and the software uses the same ones.
+- Which mic fixes from step 2 you needed (resistors, 5 V), so `AGENTS.md` and the case wiring get updated.
+- Any pin that differs from Minh's wiring table.
 - Photos of the wiring before the lid goes on.
 - Which heatsink you fitted.
 
-## Still open
+## Decided
 
-Don't wait on these for steps 1 to 4.
-
-- **Buzzer or vibration motor:** the plan was one buzz on start and two on stop. The spot under the Pico fits either. A motor needs a transistor and a diode, not the bare pin.
-- **Recording LED:** the lid has no hole for it. Add one, or drop the LED since the screen already shows when it's recording.
-- **Mic power:** 3.3 V in Minh's wiring, 5 V plus resistors in `AGENTS.md`. Step 2 decides.
+- Minh's case design is final.
+- Buzzer, not a vibration motor.
+- No recording LED. The screen shows when it's recording.
+- The Pico talks to the Pi over the 4 serial wires, not USB.
+- No camera and no AI HAT in this version.
