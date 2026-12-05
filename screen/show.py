@@ -5,11 +5,14 @@
 - the state comes from data/state, one word: ready, recording or working. who writes it isn't decided yet
   (proposal: device/ writes recording, pipeline/ writes working and then ready). no file means ready.
   try it: echo recording > data/state
+- after a note, the ready screen shows its summary points for a minute (data/notes/<note_id>.json, written by
+  outputs/summarize.py a few seconds after the records). no summary yet: the day's totals as before
 - also saves data/screen.png (twice the size) so the laptop view can mirror the screen
 - mac: enter = ok. pi: add --pi (spi must be on, see docs/build/README.md step 4)
 - run from the repo root: uv run python -m screen.show [--pi | --shots]
 """
 
+import json
 import os
 import queue
 import sys
@@ -27,12 +30,14 @@ ROOT = Path(__file__).resolve().parent.parent
 DATA = ROOT / "data"
 STATE = DATA / "state"
 MIRROR = DATA / "screen.png"
+NOTES = DATA / "notes"  # one summary per note, from outputs/summarize.py
 
 W, H = 160, 128
 OK_PIN = 5                 # gpio 5 = physical pin 29, other leg to gnd (pin 30)
 ROTATION, BGR = 90, False  # calibration knobs: ROTATION = 270 if upside down, BGR = True if red and blue swap
 X_OFF, Y_OFF = 0, 0        # set 1 or 2 if a stripe of noise shows at one edge
 SAVED_FOR = 1.2            # seconds the "saved" tick stays up
+SUMMARY_FOR = 60           # seconds the last note's summary stays on the ready screen
 
 FONTS = {  # first file that exists wins: macos while developing, raspberry pi os on the device
     False: ["/System/Library/Fonts/Supplemental/Arial.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"],
@@ -71,11 +76,11 @@ def bar(d, text):
 
 
 # break text into lines that fit the screen, "…" if it needs more than `lines`
-def wrap(d, text, f, lines=2):
+def wrap(d, text, f, lines=2, width=W - 8):
     out = [""]
     for word in (text or "").split():
         t = f"{out[-1]} {word}".strip()
-        if d.textlength(t, font=f) <= W - 8 or not out[-1]:
+        if d.textlength(t, font=f) <= width or not out[-1]:
             out[-1] = t
         else:
             out.append(word)
@@ -124,6 +129,18 @@ def ready_screen(done):
     return img
 
 
+def summary_screen(s):
+    img, d = canvas()
+    d.text((4, 3), "last note", font=font(13, True), fill="#8ce99a")
+    d.text((W - 4, 4), s["time"], font=font(13), fill=GREY, anchor="ra")
+    for i, point in enumerate(s["points"][:4]):
+        y = 26 + i * 20
+        d.rectangle((4, y + 6, 8, y + 10), fill="#8ce99a")
+        d.text((13, y), wrap(d, point, font(14, True), lines=1, width=W - 17)[0], font=font(14, True), fill="white")
+    bar(d, "press talk to record")
+    return img
+
+
 def state_screen(state, seconds):
     img, d = canvas()
     rec = state == "recording"
@@ -159,6 +176,20 @@ def confirmed_today(conn):
         "SELECT * FROM records WHERE status = 'confirmed' AND created_at LIKE ?", (date.today().isoformat() + "%",))]
 
 
+# the newest note's screen points and since when they exist, or None while it has no summary
+def last_summary(conn):
+    row = conn.execute("SELECT note_id, created_at FROM records ORDER BY note_id DESC LIMIT 1").fetchone()
+    if not row:
+        return None
+    path = NOTES / f'{row["note_id"]}.json'
+    try:
+        points = [p for p in json.loads(path.read_text(encoding="utf-8"))["screen"] if isinstance(p, str) and p.strip()]
+        since = path.stat().st_mtime
+    except (OSError, ValueError, KeyError, TypeError):  # none yet, or half written by hand
+        return None
+    return {"time": row["created_at"][11:16], "points": points, "since": since} if points else None
+
+
 # the only write: pending -> confirmed. false if someone else confirmed it first
 def confirm(conn, record_id):
     with conn:
@@ -176,6 +207,9 @@ def frame(conn, saved_until=0.0):
     waiting = pending(conn)
     if waiting:
         return record_screen(waiting[0], len(waiting)), waiting[0]["id"]
+    s = last_summary(conn)
+    if s and time.time() - max(s["since"], saved_until - SAVED_FOR) < SUMMARY_FOR:  # from summary or last ok
+        return summary_screen(s), None
     return ready_screen(confirmed_today(conn)), None
 
 
@@ -242,7 +276,8 @@ def shots():
              dict(base, type="issue", description="drain under the sink leaks, needs a plumber"),
              dict(base, type="unknown", job=None, transcript="uh the thing at the back, we'll see tomorrow")]
     imgs = [ready_screen(fakes[:3]), state_screen("recording", 7), state_screen("working", 0),
-            *[record_screen(r, 3 - i) for i, r in enumerate(fakes)], saved_screen()]
+            *[record_screen(r, 3 - i) for i, r in enumerate(fakes)], saved_screen(),
+            summary_screen({"time": now[11:16], "points": ["walk 1 h", "water damage", "grey tiles", "3 bags tile adhesive"]})]
     cols, s, gap = 4, 2, 12
     sheet = Image.new("RGB", (gap + cols * (W * s + gap), gap + -(-len(imgs) // cols) * (H * s + gap)), "#5c5c5c")
     for i, im in enumerate(imgs):

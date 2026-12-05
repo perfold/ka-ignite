@@ -1,8 +1,10 @@
 """
-- checks screen/show.py on a throwaway database: state priority, oldest pending first, ok confirms exactly one row
+- checks screen/show.py on a throwaway database: state priority, oldest pending first, ok confirms exactly one row,
+  the last note's summary on the ready screen
 - run from the repo root: uv run python -m screen.test_show
 """
 
+import os
 import tempfile
 from pathlib import Path
 
@@ -14,6 +16,7 @@ def main():
     tmp = Path(tempfile.mkdtemp())
     shared.db.DB_PATH = tmp / "notes.db"
     show.STATE = tmp / "state"
+    show.NOTES = tmp / "notes"
     conn = shared.db.connect()
     rows = [("n1-1", "n1", "material", "2026-12-05T10:00:00"), ("n1-2", "n1", "time", "2026-12-05T10:00:00"),
             ("n2-1", "n2", "issue", "2026-12-05T11:00:00")]
@@ -32,6 +35,16 @@ def main():
     assert show.frame(conn, saved_until=9e12)[1] is None, "ok must do nothing on the saved tick"
     statuses = dict(conn.execute("SELECT id, status FROM records").fetchall())
     assert statuses == {"n1-1": "confirmed", "n1-2": "pending", "n2-1": "pending"}, statuses
+
+    show.NOTES.mkdir()
+    (show.NOTES / "n2.json").write_text('{"screen": ["2 box screws", " "]}')
+    assert show.frame(conn)[1] == "n1-2", "pending records come before the summary"
+    assert show.confirm(conn, "n1-2") and show.confirm(conn, "n2-1")
+    s = show.last_summary(conn)
+    assert s["points"] == ["2 box screws"] and s["time"] == "11:00", s
+    assert show.frame(conn)[0].tobytes() == show.summary_screen(s).tobytes(), "a new summary shows on the ready screen"
+    os.utime(show.NOTES / "n2.json", (0, 0))
+    assert show.frame(conn)[0].tobytes() != show.summary_screen(s).tobytes(), "after a minute: the day's totals again"
     print("ok")
 
 
