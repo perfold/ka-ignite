@@ -4,24 +4,27 @@ hands-free voice notes for tradespeople: speak a short note on the job, get a st
 
 ## How it works
 
-hold the button and talk -> speech-to-text -> small language model -> structured records -> review on the dashboard -> daily report
+press talk and speak -> speech-to-text -> small language model -> structured records -> confirm each one on the device -> daily report, sent to a laptop over bluetooth
 
 ## Hardware
 
-- Raspberry Pi 5 (8 GB) with active cooler
-- USB microphone
-- push button
-- camera: Joy-IT RB-Camera_JT-V2-120 (8 MP Sony IMX219, 120° wide angle, CSI)
-- optional: Arduino Nano ESP32, Raspberry Pi Pico 2 W
+- Raspberry Pi 5 (8 GB) with a 30 mm fan
+- 1.8" TFT screen (Joy-IT RB-TFT1.8)
+- two buttons: talk and ok
+- buzzer (KY-006)
+- analog mic on the collar (DFRobot DFR0034), read by a Raspberry Pi Pico 2 WH and sent to the Pi over serial
+- 3d-printed belt case, see `docs/3d-print/`
 
 ## Repo layout
 
 ```
 shared/     record schema
 pipeline/   audio in -> pending record
-device/     mic, button and camera access on the Pi
-outputs/    confirm flow, reports, dashboard
+device/     talk button, buzzer, pico firmware and audio link
+screen/     screen and ok button on the device
+outputs/    reports, bluetooth to the laptop, laptop view
 eval/       test notes, benchmarks, scoring
+docs/       case design (3d-print/) and build plan (build/)
 ```
 
 ## Setup
