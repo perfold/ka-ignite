@@ -1,0 +1,46 @@
+"""
+- smallest check of outputs/: demo notes -> notes waiting for a summary -> the day's report (html, pdf, csv)
+- the language model itself isn't run here, only what comes before and after it
+- temporary database and folders, never touches data/
+- run from the repo root: uv run python -m outputs.test_outputs
+"""
+
+import tempfile
+from pathlib import Path
+
+import shared.db
+
+tmp = Path(tempfile.mkdtemp())
+shared.db.DB_PATH = tmp / "notes.db"  # connect() reads it on every call
+
+from outputs import fake, report, summarize  # noqa: E402
+
+summarize.NOTES = tmp / "notes"
+
+assert fake.add() == 9
+conn = shared.db.connect()
+assert summarize.waiting(conn) == [], "demo notes come with their summaries"
+with conn:
+    conn.execute("INSERT INTO records (id, note_id, type, transcript, created_at) VALUES ('n-1', 'n', 'unknown', 'hi', '2000-01-01T08:00:00')")
+assert summarize.waiting(conn) == [("n", "hi")]
+
+c = summarize.clean({"summary": " Two  BOXES ", "screen": ["a very long point for the screen", " "],
+                     "topics": [{"topic": "empty", "points": []}, "junk"], "todos": ["Call Bob"]})
+assert c == {"summary": "two boxes", "screen": ["a very long point…"], "topics": [], "todos": ["call bob"]}, c
+
+day = report.latest_day()
+html, pdf, orders_csv = report.write(day, out=tmp / "reports")
+page = html.read_text()
+assert page.count("<svg") == 4 and "call the plumber about the drain" in page and "data:application/pdf;base64," in page
+assert "yard" not in page, "pending notes stay out of the report"
+assert pdf.stat().st_size > 1000
+assert orders_csv.read_text(encoding="utf-8-sig").splitlines()[1:] == ["tile adhesive;3;bag;miller", "wood screws 6x60;2;box;miller"]
+assert report.totals(report.confirmed(day)) == {"hours": "4.5", "materials": 2, "issues": 2}
+
+report.FONTS = {False: [], True: []}  # the pi has no fonts yet: built-in font, "ü" or "→" must not crash it
+with conn:
+    conn.execute("UPDATE records SET job = 'müller → bad' WHERE job = 'miller'")
+assert report.write(day, out=tmp / "plain")[1].stat().st_size > 1000
+
+assert fake.remove() == 9 and not list(summarize.NOTES.glob("demo-*"))
+print("ok")

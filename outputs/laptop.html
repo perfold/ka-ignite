@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>takt · {{ day }}</title>
+<style>
+/* one file, nothing from the internet: it arrives on the laptop over bluetooth and opens offline */
+:root {
+  --bg: #f2f3f0; --card: #ffffff; --ink: #1c1c1a; --mute: #596056; --line: #dcdfd8; --brand: #465740; --soft: #e4eadf;
+  --material: #2f9e44; --time: #d9930b; --issue: #e03131; --unknown: #868e96;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink);
+  font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; padding: 16px 24px;
+  background: var(--card); border-bottom: 1px solid var(--line); }
+.brand { font-weight: 800; letter-spacing: .1em; color: var(--brand); }
+.meta { color: var(--mute); font-size: 14px; }
+main { max-width: 980px; margin: 0 auto; padding: 20px 24px 48px; }
+.totals { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+.stat { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px;
+  color: var(--mute); font-size: 13px; }
+.stat b { display: block; font-size: 26px; line-height: 1.2; color: var(--ink); font-variant-numeric: tabular-nums; }
+.actions { display: flex; flex-wrap: wrap; gap: 10px; margin: 14px 0 0; }
+.btn { padding: 9px 14px; border-radius: 8px; background: var(--ink); color: #fff; text-decoration: none; font-weight: 600; }
+.btn.alt { background: var(--card); color: var(--ink); border: 1px solid var(--line); }
+h2 { font-size: 15px; margin: 30px 0 10px; }
+h2 small { font-weight: 400; color: var(--mute); }
+.todos { list-style: none; margin: 0; padding: 0; background: var(--card); border: 1px solid var(--line); border-radius: 12px; }
+.todos li + li { border-top: 1px solid var(--line); }
+.todos label { display: flex; gap: 10px; align-items: baseline; padding: 9px 14px; cursor: pointer; }
+.todos input { accent-color: var(--brand); }
+.todos input:checked + span { text-decoration: line-through; color: var(--mute); }
+.todos time { margin-left: auto; color: var(--mute); font-size: 13px; }
+.note { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; margin-bottom: 12px; }
+.note .job { color: var(--mute); margin-left: 8px; }
+.summary { margin: 4px 0 10px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { border-left: 4px solid var(--k); background: var(--bg); border-radius: 6px; padding: 3px 10px; font-size: 14px; }
+.chip[data-type="material"] { --k: var(--material); }
+.chip[data-type="time"] { --k: var(--time); }
+.chip[data-type="issue"] { --k: var(--issue); }
+.chip[data-type="unknown"] { --k: var(--unknown); }
+details { margin-top: 10px; font-size: 14px; }
+details summary { cursor: pointer; color: var(--mute); }
+details p { color: var(--mute); margin: 6px 0 0; }
+.map { margin-top: 8px; overflow-x: auto; }
+.map svg { display: block; max-width: 100%; height: auto; }
+.map path { fill: none; stroke: #b9c2b2; stroke-width: 1.5; }
+.map text { font: 13px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; fill: var(--ink); }
+.map .root rect { fill: var(--brand); }
+.map .root text { fill: #fff; font-weight: 700; }
+.map .topic rect { fill: var(--soft); }
+.map .topic text { font-weight: 600; }
+.map .point circle { fill: var(--brand); }
+.empty { color: var(--mute); }
+footer { color: var(--mute); font-size: 12px; margin-top: 32px; }
+@media (max-width: 640px) { .totals { grid-template-columns: repeat(2, 1fr); } main { padding: 14px; } }
+@media print { .actions { display: none; } body { background: #fff; } }
+</style>
+</head>
+<body>
+<header>
+  <span class="brand">takt</span>
+  <span class="meta">daily report · {{ day }} · {{ worker }} · {{ company }}</span>
+</header>
+<main>
+  <div class="totals">
+    <div class="stat"><b>{{ totals.hours }}</b>hours</div>
+    <div class="stat"><b>{{ totals.materials }}</b>materials to order</div>
+    <div class="stat"><b>{{ totals.issues }}</b>problems</div>
+    <div class="stat"><b>{{ todos|length }}</b>to-dos</div>
+  </div>
+  <div class="actions">
+    <a class="btn" download="{{ pdf.name }}" href="data:application/pdf;base64,{{ pdf.data }}">work report (pdf)</a>
+    <a class="btn alt" download="{{ csv.name }}" href="data:text/csv;base64,{{ csv.data }}">order list (csv)</a>
+  </div>
+
+  <h2>to-dos <small>ticks are saved in this browser</small></h2>
+  {% if todos %}
+  <ul class="todos">
+    {% for t in todos %}
+    <li><label><input type="checkbox" data-key="{{ t.key }}"><span>{{ t.text }}</span><time>{{ t.time }}</time></label></li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="empty">nothing left to do.</p>
+  {% endif %}
+
+  <h2>notes <small>{{ notes|length }} confirmed on the device</small></h2>
+  {% for n in notes %}
+  <article class="note">
+    <b>{{ n.time }}</b>{% if n.job %}<span class="job">{{ n.job }}</span>{% endif %}
+    <p class="summary">{{ n.summary or n.transcript }}</p>
+    <div class="chips">
+      {% for r in n.records %}<span class="chip" data-type="{{ r.type }}">{{ r.text }}</span>{% endfor %}
+    </div>
+    {% if n.map %}{% set m = n.map %}
+    <details open><summary>mind map</summary><div class="map">
+      <svg viewBox="0 0 {{ m.w }} {{ m.h }}" width="{{ m.w }}" height="{{ m.h }}" role="img" aria-label="mind map of the note">
+        {% for d in m.links %}<path d="{{ d }}"/>{% endfor %}
+        {% for node in m.nodes %}
+        <g class="{{ node.kind }}">
+          {% if node.kind == "point" %}
+          <circle cx="{{ node.x + 4 }}" cy="{{ node.y }}" r="3"/>
+          <text x="{{ node.x + 12 }}" y="{{ node.y + 4.5 }}">{{ node.text }}</text>
+          {% else %}
+          <rect x="{{ node.x }}" y="{{ node.y - 12 }}" width="{{ node.w }}" height="24" rx="12"/>
+          <text x="{{ node.x + 11 }}" y="{{ node.y + 4.5 }}">{{ node.text }}</text>
+          {% endif %}
+        </g>
+        {% endfor %}
+      </svg>
+    </div></details>
+    {% endif %}
+    <details><summary>what was said</summary><p>“{{ n.transcript }}”</p></details>
+  </article>
+  {% else %}
+  <p class="empty">no confirmed notes this day.</p>
+  {% endfor %}
+  <footer>made on the device from voice notes the worker confirmed. processed offline, sent over bluetooth.</footer>
+</main>
+<script>
+// ticks live in this browser only: the file came over bluetooth and has no server to save them to
+for (const box of document.querySelectorAll("[data-key]")) {
+  const key = "takt:" + box.dataset.key;
+  box.checked = localStorage.getItem(key) === "1";
+  box.onchange = () => localStorage.setItem(key, box.checked ? "1" : "0");
+}
+</script>
+</body>
+</html>
