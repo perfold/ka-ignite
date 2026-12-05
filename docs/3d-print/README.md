@@ -1,8 +1,7 @@
 # 3D-printed case (v4): print and assembly
 
-Belt-worn case for the Raspberry Pi 5 (no AI HAT, no camera) with the 1.8" screen, a talk button plus an optional
-second button, a spot for a buzzer or vibration motor, a 30 mm fan in the lid and a separate collar mic pod.
-Outside: 74 × 126 × 29.5 mm, plus a 12 mm eyelet.
+Belt-worn case for the Raspberry Pi 5 (no AI HAT, no camera) with the 1.8" screen, a talk button and an OK button,
+a buzzer, a 30 mm fan in the lid and a separate collar mic pod. Outside: 74 × 126 × 29.5 mm, plus a 12 mm eyelet.
 
 ![exploded view](images/exploded-view.jpg)
 
@@ -46,18 +45,22 @@ and mic (slides into the pod).
 2. Pi 5 on the four low posts. The GPIO pins stay free, normal jumper wires fit.
 3. Pico 2 WH on its four tall posts at the top end, pins pointing down. Solder the wires to the pin tips.
    Flash it before closing the lid (USB and BOOTSEL face up).
-4. Buzzer KY-006 or vibration motor on the floor under the Pico (tape), wires soldered on.
+4. Buzzer KY-006 on the floor under the Pico (tape), wires soldered on.
 5. Switches into the button holder, legs through the holes, wires soldered to the legs.
    Slide the holder into the two slots on the inside of the side wall, put the caps in from inside.
 6. Collar mic: the board slides into the pod from the open end, capsule towards the grille.
    The 3-wire cable goes through the hole in the top end to the Pico.
 7. Lid: fan pressed into the pocket with the label side towards the Pi, plugged into FAN on the Pi 5.
-   Display into the frame, wires to the GPIO pins, then screw the lid on.
+   Screen into the frame with its pin header at the open corner of the frame, next to the screw post. Only that way
+   round does the glass sit under the window. There is only 0.5 mm between the screen and the Pico underneath, so
+   nothing may stick down from the pin end: solder the wires to the pins and bend the pins flat towards the case wall
+   (or remove the header and solder the wires into the holes). Plug-on jumper wires don't fit there.
+   Then screw the lid on.
 8. Rail plate onto the front face with countersunk screws. The belt clip slides onto the rail.
 
 ## Wiring
 
-Screen pins follow `AGENTS.md` (Joy-IT's manual). The other pins are suggestions until they are listed in `AGENTS.md`.
+This is the final pin list (`AGENTS.md` points here). Screen pins follow Joy-IT's manual.
 
 | Pi pin | Signal | Goes to |
 |---|---|---|
@@ -65,28 +68,27 @@ Screen pins follow `AGENTS.md` (Joy-IT's manual). The other pins are suggestions
 | 23 / 19 / 24 | GPIO11 SCLK / GPIO10 MOSI / GPIO8 CE0 | screen SCL / SDA / CS |
 | 22 / 18 | GPIO25 / GPIO24 | screen RS (DC) / RES |
 | 1 | 3.3 V | screen LED (backlight) |
-| 31 + 39 | GPIO6 + GND | talk button (suggested) |
-| 29 + 30 | GPIO5 + GND | second button, optional (suggested) |
-| 33 + 34 | GPIO13 + GND | buzzer S and − (suggested); a vibration motor needs a transistor, not the bare pin |
+| 31 + 39 | GPIO6 + GND | talk button (red cap) |
+| 29 + 30 | GPIO5 + GND | OK button (white cap) |
+| 33 + 34 | GPIO13 + GND | buzzer KY-006: S and − |
 | 10 / 8 / 6 / 4 | GPIO15 RXD / GPIO14 TXD / GND / 5 V | Pico GP0 TX (pin 1) / GP1 RX (pin 2) / GND (pin 3) / VSYS (pin 39) |
 
-Mic DFR0034 → Pico: A → GP26 (pin 31), + → 3V3 OUT (pin 36, not 5 V), − → AGND (pin 33).
+Mic DFR0034 → Pico, to start with: A → GP26 (pin 31), + → 3V3 OUT (pin 36), − → AGND (pin 33).
+Step 2 of [`docs/build/README.md`](../build/README.md) checks whether it also needs two resistors and 5 V from VSYS (pin 39);
+none of that changes the case.
 Twist the three wires of the collar cable. Fan → the 4-pin FAN connector on the Pi 5.
 For the serial link, `dtparam=uart0=on` in `/boot/firmware/config.txt` turns on `/dev/ttyAMA0`.
 
-## Open points against AGENTS.md
+## Heatsink
 
-- **Pico link:** `AGENTS.md` plans USB. The case has no room for a USB plug next to the Pico, so it is built for the
-  4 serial wires above. USB would need a thin cable from the Pico around to the Pi's USB ports at the other end.
-- **Buttons:** `AGENTS.md` has one button. The case has two holes; the second one can stay unused.
-- **LED:** `AGENTS.md` has a recording LED. The lid has no LED hole yet (easy to add).
-- **Vibration motor vs buzzer:** the spot under the Pico fits either.
-- **Camera:** this case has none, `AGENTS.md` still lists one.
+There are 12 mm between the Pi's main chip and the fan in the lid. A stick-on heatsink up to 10 mm tall fits and leaves
+2 mm for the air. The fan sits centred over the chip.
 
 ## Not measured yet
 
-The model uses datasheet values. Check before printing if you can: the display glass position
-(the window has 0.5 mm extra on each side), the KY-006 buzzer size and the height of your switches.
+The model uses datasheet values. Check before printing if you can: the display glass position (the window is centred
+on the lid and expects the glass 2.5 mm off the board's centre, away from the pin header, with 0.5 mm spare on each
+side; if yours differs, the lid needs a re-export), the KY-006 buzzer size and the height of your switches.
 
 Made with a Blender script (outside this repo). Display size from Joy-it (RB-TFT1.8: 50 × 34 × 5 mm),
 mic board from DFRobot (DFR0034: 22 × 30 mm, some shops list 22 × 32; the pod fits both).
