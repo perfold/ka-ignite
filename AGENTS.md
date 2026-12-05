@@ -12,7 +12,7 @@ The worker uses the device through:
 - **Vibration motor:** buzzes once when recording starts and twice when it stops, so the worker knows without looking.
 - **LED:** on while recording.
 - **Screen:** a Joy-IT RB-TFT1.8 (1.8 inch colour TFT, 128x160 pixels, ST7735R controller, SPI, 3.3 V). Shows what the device is doing (ready, recording, working) and the records from the last note. Reviewing and confirming still happen on the dashboard, not on the device.
-- **Mic:** an analog mic read by a Raspberry Pi Pico 2 W, which passes the audio to the Pi over USB, since the Pi 5 has no analog input. Planned, not confirmed yet.
+- **Mic:** an analog mic (DFRobot Analog Sound Sensor V2.2, DFR0034) read by a Raspberry Pi Pico 2 W, which passes the audio to the Pi over USB, since the Pi 5 has no analog input. Planned, not confirmed yet.
 - **Camera:** photos attached to a note, see Flow below.
 
 There is no speaker.
@@ -95,6 +95,13 @@ Changing the schema needs agreement from the whole team. Never change it on your
 - SPI has to be turned on first (`sudo raspi-config`, Interface Options, SPI). That needs sudo, so ask your user to do it.
 - Joy-IT's example code uses `adafruit-circuitpython-rgb-display`. Add it with `uv add`, not pip.
 - GPIO 8, 10, 11, 24 and 25 belong to the screen. Use other pins for the button, LED and vibration motor, and list them here once they're wired.
+- Mic (DFRobot Analog Sound Sensor V2.2): worked out from its schematic, not tested on hardware yet. It outputs the real sound wave (electret mic, two LM358 stages, gain about 300), but centred on 0 V, and the Pico's ADC only reads 0 to 3.3 V. Wire it like this:
+  - VCC to the Pico's VBUS (5 V from USB). At 3.3 V the LM358 can't swing far enough and clips almost at once.
+  - GND to the Pico's GND.
+  - A 10 kΩ resistor from the Pico's 3V3 to the signal wire. With the board's own 10 kΩ to ground, this moves the centre to about 1.65 V.
+  - A 1 kΩ resistor in series from the signal wire into GP26 (ADC0), so loud peaks can't push current into the pin.
+- The Pico has to sample at a steady rate, which means DMA in C or Arduino code, not a Python loop. Sample faster than needed (e.g. 48 kHz) and filter down to 16 kHz on the Pi, since the board has no filter for high frequencies.
+- Record one clip through the mic and run `pipeline/transcribe.py` on it before building more around it. The gain is fixed, so test at the distance the device will be worn.
 
 ## Measure every model step
 
