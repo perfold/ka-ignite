@@ -1,5 +1,6 @@
 """
-- smallest check of outputs/: demo notes -> notes waiting for a summary -> the day's report (html, pdf, csv)
+- smallest check of outputs/: demo notes -> notes waiting for a summary -> the day's report (html, pdf, csv),
+  to-do due dates, calendar entries and mail drafts
 - the language model itself isn't run here, only what comes before and after it
 - temporary database and folders, never touches data/
 - run from the repo root: uv run python -m outputs.test_outputs
@@ -25,13 +26,26 @@ with conn:
 assert summarize.waiting(conn) == [("n", "hi")]
 
 c = summarize.clean({"summary": " Two  BOXES ", "screen": ["a very long point for the screen", " "],
-                     "topics": [{"topic": "empty", "points": []}, "junk"], "todos": ["Call Bob"]})
-assert c == {"summary": "two boxes", "screen": ["a very long point…"], "topics": [], "todos": ["call bob"]}, c
+                     "topics": [{"topic": "empty", "points": []}, "junk"],
+                     "todos": ["Call Bob", {"text": "fix it", "due": "someday"}, {"text": "ring", "due": "tomorrow"}]})
+assert c == {"summary": "two boxes", "screen": ["a very long point…"], "topics": [],
+             "todos": [{"text": "call bob", "due": "none"}, {"text": "fix it", "due": "none"},
+                       {"text": "ring", "due": "tomorrow"}]}, c
+
+wed, fri = "2026-12-02", "2026-12-04"
+assert [str(report.due_date(wed, d)) for d in summarize.DUE] == [
+    "2026-12-02", "2026-12-03", "2026-12-04", "2026-12-07", "2026-12-03"]
+assert str(report.due_date(fri, "none")) == "2026-12-07", "nothing said: next working day"
+cal = report.ics([{"key": "n:0", "text": "call müller, today; a " + "long " * 30, "context": "x\ny", "date": wed}]).decode()
+assert "DTSTART:20261202T080000" in cal and "SUMMARY:call müller\\, today\\; a" in cal and "DESCRIPTION:x\\ny" in cal
+assert all(len(line.encode()) <= 75 for line in cal.split("\r\n")) and "\r\n " in cal, "long lines folded"
+
 
 day = report.latest_day()
 html, pdf, orders_csv = report.write(day, out=tmp / "reports")
 page = html.read_text()
 assert page.count("<svg") == 4 and "call the plumber about the drain" in page and "data:application/pdf;base64," in page
+assert page.count('href="data:text/calendar;base64,') == 6 and "mailto:?subject=call%20the%20plumber%20about%20the%20drain" in page
 assert "yard" not in page, "pending notes stay out of the report"
 assert pdf.stat().st_size > 1000
 assert orders_csv.read_text(encoding="utf-8-sig").splitlines()[1:] == ["tile adhesive;3;bag;miller", "wood screws 6x60;2;box;miller"]

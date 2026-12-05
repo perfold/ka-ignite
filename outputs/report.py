@@ -1,7 +1,8 @@
 """
 - the day's report from confirmed records, three files in data/reports/<day>/:
   - takt-<day>.html: the laptop view. one file that opens offline: summaries, to-dos, mind maps, records,
-    with the pdf and the csv inside it, so one file over bluetooth is enough
+    with the pdf and the csv inside it, so one file over bluetooth is enough. each to-do can go into the
+    calendar (an .ics entry with an alert, on its due day) or into a message (a draft in the laptop's mail app)
   - report-<day>.pdf: work report with hours, materials, problems and note summaries, for the customer to sign
   - orders-<day>.csv: materials to order, summed per item, unit and job
 - reads only confirmed rows (AGENTS.md) and the note summaries outputs/summarize.py wrote
@@ -12,17 +13,20 @@ import base64
 import csv
 import sys
 from collections import defaultdict
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from urllib.parse import quote, urlencode
 
 from fpdf import FPDF
 from jinja2 import Environment, FileSystemLoader
 
-from outputs.summarize import load as summary_of
+from outputs.summarize import clean, load as summary_of
 from shared.db import connect
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "data" / "reports"
 COMPANY, WORKER = "demo handwerk gmbh", "max muster"  # demo values, change for a real company
+TODO_AT = "0800"  # calendar entries start at 08:00 on their due day, with an alert
 FONTS = {  # first file that exists wins: macos while developing, dejavu on the pi (sudo apt install fonts-dejavu-core)
     False: ["/System/Library/Fonts/Supplemental/Arial.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"],
     True: ["/System/Library/Fonts/Supplemental/Arial Bold.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"],
@@ -117,7 +121,7 @@ def notes(rows):
         grouped[r["note_id"]].append(r)
     out = []
     for note_id, recs in grouped.items():
-        s = summary_of(note_id) or {}
+        s = clean(summary_of(note_id) or {})
         time, job = recs[0]["created_at"][11:16], next((r["job"] for r in recs if r["job"]), None)
         out.append({
             "id": note_id, "time": time, "job": job, "transcript": recs[0]["transcript"],
@@ -191,7 +195,8 @@ def pdf_report(day, rows, day_notes, path):
     heading("notes")
     for n in day_notes:
         line(f'{n["time"]}   {n["summary"] or n["transcript"]}')
-    todos = [f'{n["time"]}   {t}' for n in day_notes for t in n["todos"]]
+    todos = [f'{n["time"]}   {t["text"]}' + (f' ({t["due"]})' if t["due"] != "none" else "")
+             for n in day_notes for t in n["todos"]]
     if todos:
         heading("to-dos")
         for t in todos:
@@ -209,16 +214,74 @@ def pdf_report(day, rows, day_notes, path):
     p.output(str(path))
 
 
+# the day a to-do is due, counted from the report's day
+def due_date(day, due):
+    d = date.fromisoformat(day)
+    if due == "today":
+        return d
+    if due == "tomorrow":
+        return d + timedelta(days=1)
+    if due == "this week":
+        return d + timedelta(days=max(0, 4 - d.weekday()))  # friday, or the day itself at the weekend
+    if due == "next week":
+        return d + timedelta(days=7 - d.weekday())  # monday
+    return d + timedelta(days={4: 3, 5: 2}.get(d.weekday(), 1))  # none said: next working day
+
+
+def ics_line(line):  # calendar file rule: a line over 75 bytes goes on in the next line, after a space
+    out, cur = [], ""
+    for ch in line:
+        if len((cur + ch).encode()) > 74:
+            out.append(cur)
+            cur = " "
+        cur += ch
+    return "\r\n".join(out + [cur])
+
+
+def ics_text(s):
+    return s.replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,").replace("\n", "\\n")
+
+
+# one calendar file, an entry with an alert per to-do. apple calendar, outlook and google calendar import it
+def ics(todos):
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//takt//daily report//EN"]
+    for t in todos:
+        start = t["date"].replace("-", "") + "T" + TODO_AT + "00"  # no time zone: 08:00 wherever the laptop is
+        lines += ["BEGIN:VEVENT", f'UID:{t["key"]}@takt', f"DTSTAMP:{stamp}", f"DTSTART:{start}", "DURATION:PT15M",
+                  f'SUMMARY:{ics_text(t["text"])}', f'DESCRIPTION:{ics_text(t["context"])}',
+                  "BEGIN:VALARM", "ACTION:DISPLAY", f'DESCRIPTION:{ics_text(t["text"])}', "TRIGGER:PT0S", "END:VALARM",
+                  "END:VEVENT"]
+    return "".join(ics_line(line) + "\r\n" for line in lines + ["END:VCALENDAR"]).encode()
+
+
+# the day's to-dos with their due date, calendar entry and mail draft
+def todo_list(day, day_notes):
+    todos = []
+    for n in day_notes:
+        for i, t in enumerate(n["todos"]):
+            due = due_date(day, t["due"])
+            context = f'from the voice note at {n["time"]}' + (f' ({n["job"]})' if n["job"] else "")
+            context += f': {n["summary"] or n["transcript"]}'
+            todos.append({"key": f'{n["id"]}:{i}', "text": t["text"], "time": n["time"], "context": context,
+                          "date": due.isoformat(), "when": f"{due:%a} {due.day} {due:%b}".lower()})
+    for t in todos:
+        t["ics"] = base64.b64encode(ics([t])).decode()
+        t["mail"] = "mailto:?" + urlencode({"subject": t["text"], "body": f'{t["text"]}\n\n{t["context"]}'},
+                                           quote_via=quote)
+    return todos
+
+
 def attach(path):
     return {"name": path.name, "data": base64.b64encode(path.read_bytes()).decode()}
 
 
 def laptop_view(day, rows, day_notes, pdf, orders_csv):
     env = Environment(loader=FileSystemLoader(Path(__file__).parent), autoescape=True)
-    todos = [{"key": f'{n["id"]}:{i}', "text": t, "time": n["time"]} for n in day_notes for i, t in enumerate(n["todos"])]
+    todos = todo_list(day, day_notes)
     return env.get_template("laptop.html").render(
         day=day, company=COMPANY, worker=WORKER, totals=totals(rows), notes=day_notes, todos=todos,
-        pdf=attach(pdf), csv=attach(orders_csv))
+        pdf=attach(pdf), csv=attach(orders_csv), all_ics=base64.b64encode(ics(todos)).decode())
 
 
 # writes the day's three files and returns their paths: html, pdf, csv

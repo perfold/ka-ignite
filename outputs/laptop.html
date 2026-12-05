@@ -28,11 +28,16 @@ main { max-width: 980px; margin: 0 auto; padding: 20px 24px 48px; }
 h2 { font-size: 15px; margin: 30px 0 10px; }
 h2 small { font-weight: 400; color: var(--mute); }
 .todos { list-style: none; margin: 0; padding: 0; background: var(--card); border: 1px solid var(--line); border-radius: 12px; }
+.todos li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 10px; padding: 9px 14px; }
 .todos li + li { border-top: 1px solid var(--line); }
-.todos label { display: flex; gap: 10px; align-items: baseline; padding: 9px 14px; cursor: pointer; }
+.todos label { display: flex; flex: 1 1 260px; gap: 10px; align-items: baseline; cursor: pointer; }
 .todos input { accent-color: var(--brand); }
 .todos input:checked + span { text-decoration: line-through; color: var(--mute); }
-.todos time { margin-left: auto; color: var(--mute); font-size: 13px; }
+.todos .when { color: var(--mute); font-size: 13px; min-width: 76px; }
+.todos .act { font-size: 13px; color: var(--brand); text-decoration: none; border: 1px solid var(--line);
+  border-radius: 6px; padding: 1px 8px; }
+.todos .act:hover { border-color: var(--brand); }
+.todos time { color: var(--mute); font-size: 13px; min-width: 40px; text-align: right; }
 .note { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; margin-bottom: 12px; }
 .note .job { color: var(--mute); margin-left: 8px; }
 .summary { margin: 4px 0 10px; }
@@ -75,13 +80,20 @@ footer { color: var(--mute); font-size: 12px; margin-top: 32px; }
   <div class="actions">
     <a class="btn" download="{{ pdf.name }}" href="data:application/pdf;base64,{{ pdf.data }}">work report (pdf)</a>
     <a class="btn alt" download="{{ csv.name }}" href="data:text/csv;base64,{{ csv.data }}">order list (csv)</a>
+    {% if todos %}<a class="btn alt" download="todos-{{ day }}.ics" href="data:text/calendar;base64,{{ all_ics }}">all to-dos to calendar</a>{% endif %}
   </div>
 
-  <h2>to-dos <small>ticks are saved in this browser</small></h2>
+  <h2>to-dos <small>calendar adds it with an alert on its day · message opens a mail draft · ticks stay in this browser</small></h2>
   {% if todos %}
   <ul class="todos">
     {% for t in todos %}
-    <li><label><input type="checkbox" data-key="{{ t.key }}"><span>{{ t.text }}</span><time>{{ t.time }}</time></label></li>
+    <li>
+      <label><input type="checkbox" data-key="{{ t.key }}"><span>{{ t.text }}</span></label>
+      <span class="when" title="due">{{ t.when }}</span>
+      <a class="act" download="todo-{{ loop.index }}.ics" href="data:text/calendar;base64,{{ t.ics }}">calendar</a>
+      <a class="act" href="{{ t.mail }}">message</a>
+      <time title="note">{{ t.time }}</time>
+    </li>
     {% endfor %}
   </ul>
   {% else %}

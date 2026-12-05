@@ -20,6 +20,7 @@ NOTES = ROOT / "data" / "notes"
 N_CTX = 8192  # room for a 30 minute note (about 4500 words). pipeline/ uses 2048 for its short notes
 MAX_TOKENS = 768  # summary, topics and to-dos of a long note fit well under this, it only stops runaway output
 SCREEN_CHARS = 18  # one line on the device screen
+DUE = ["today", "tomorrow", "this week", "next week", "none"]  # when a to-do is due, said in the note or none
 
 POINTS = {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 4}
 SCHEMA = {
@@ -37,7 +38,16 @@ SCHEMA = {
                 "additionalProperties": False,
             },
         },
-        "todos": {"type": "array", "items": {"type": "string"}, "maxItems": 8},
+        "todos": {
+            "type": "array",
+            "maxItems": 8,
+            "items": {
+                "type": "object",
+                "properties": {"text": {"type": "string"}, "due": {"enum": DUE}},
+                "required": ["text", "due"],
+                "additionalProperties": False,
+            },
+        },
     },
     "required": ["summary", "screen", "topics", "todos"],
     "additionalProperties": False,
@@ -47,14 +57,15 @@ SYSTEM_PROMPT = """You summarise a tradesperson's spoken work note for the offic
 - summary: one to three short sentences: what was done, what is needed, what went wrong.
 - screen: one to four very short points for a tiny screen, at most 18 characters each, like "2 box screws 6x60".
 - topics: the main topics of the note for a mind map, each with one to four short points.
-- todos: what someone still has to do, like order, call, fix or check. Each starts with a verb. Empty if there is nothing.
+- todos: what someone still has to do, like order, call, fix or check. text starts with a verb. due is when the note
+  says it has to happen: today, tomorrow, this week, next week, or none if it gives no time. Empty if there is nothing.
 Only use what the note says, never add anything. The note comes from speech recognition and can contain misheard words.
 Write everything in lowercase."""
 
 # made up, deliberately not a test clip, so the model learns the format and not the answers
 EXAMPLE = (
     "finished the tiling in the bathroom at the becker job, took about four hours. we're short on grout, need two "
-    "bags, and the extractor fan doesn't work, someone should call the electrician",
+    "bags, and the extractor fan doesn't work, someone should call the electrician tomorrow",
     {
         "summary": "bathroom tiling at becker finished in about 4 hours. 2 bags of grout needed. the extractor fan is broken.",
         "screen": ["tiling done 4 h", "2 bags grout", "fan broken"],
@@ -63,7 +74,10 @@ EXAMPLE = (
             {"topic": "material", "points": ["2 bags of grout"]},
             {"topic": "problem", "points": ["extractor fan broken", "electrician needed"]},
         ],
-        "todos": ["order 2 bags of grout", "call the electrician about the extractor fan"],
+        "todos": [
+            {"text": "order 2 bags of grout", "due": "none"},
+            {"text": "call the electrician about the extractor fan", "due": "tomorrow"},
+        ],
     },
 )
 
@@ -112,13 +126,17 @@ def clean(answer):
         s = text(s)
         return s if len(s) <= most else s[: most - 1].rstrip() + "…"
 
+    def todo(t):  # older summaries hold plain strings
+        t = t if isinstance(t, dict) else {"text": t}
+        return {"text": cut(t.get("text", ""), 90), "due": t.get("due") if t.get("due") in DUE else "none"}
+
     topics = [{"topic": cut(t.get("topic", ""), 30), "points": [cut(p, 70) for p in t.get("points", []) if text(p)][:4]}
               for t in answer.get("topics", []) if isinstance(t, dict)]
     return {
         "summary": cut(answer.get("summary", ""), 600),
         "screen": [cut(p, SCREEN_CHARS) for p in answer.get("screen", []) if text(p)][:4],
         "topics": [t for t in topics if t["topic"] and t["points"]][:5],
-        "todos": [cut(t, 90) for t in answer.get("todos", []) if text(t)][:8],
+        "todos": [t for t in map(todo, answer.get("todos", [])) if t["text"]][:8],
     }
 
 

@@ -14,7 +14,8 @@ from shared.db import connect
 
 
 def summary(text, screen, topics, todos):
-    return {"summary": text, "screen": screen, "topics": [{"topic": t, "points": p} for t, p in topics], "todos": todos}
+    return {"summary": text, "screen": screen, "topics": [{"topic": t, "points": p} for t, p in topics],
+            "todos": [{"text": t, "due": due} for t, due in todos]}
 
 
 # (time, transcript, status, records, summary)   record: (type, item, quantity, unit, hours, description, job)
@@ -22,7 +23,7 @@ NOTES = [
     ("08:12", "I need two boxes of 6x60 wood screws for the miller's job.", "confirmed",
      [("material", "wood screws 6x60", 2, "box", None, None, "miller")],
      summary("2 boxes of 6x60 wood screws needed for the miller job.", ["2 box screws 6x60"],
-             [("material", ["wood screws 6x60, 2 boxes", "for the miller job"])], ["order 2 boxes of 6x60 wood screws"])),
+             [("material", ["wood screws 6x60, 2 boxes", "for the miller job"])], [("order 2 boxes of 6x60 wood screws", "none")])),
     ("09:30", "Walked through the bathroom with Mrs Miller. Took about an hour. Behind the old tiles there's water "
      "damage on the outside wall, that has to dry before we tile. She wants the grey tiles after all, not the white "
      "ones. We need three bags of tile adhesive and I have to call the plumber about the drain.", "confirmed",
@@ -36,7 +37,8 @@ NOTES = [
               ("problem", ["water damage on the outside wall", "must dry before tiling"]),
               ("customer", ["grey tiles, not white"]),
               ("material", ["3 bags of tile adhesive"])],
-             ["order 3 bags of tile adhesive", "call the plumber about the drain", "switch the tile order to grey"])),
+             [("order 3 bags of tile adhesive", "none"), ("call the plumber about the drain", "today"),
+              ("switch the tile order to grey", "none")])),
     ("11:47", "Bathroom wall telling done took three and a half hours.", "confirmed",
      [("time", None, None, None, 3.5, "bathroom wall tiling", "miller")],
      summary("bathroom wall tiling done in 3.5 hours.", ["tiling done 3.5 h"],
@@ -45,15 +47,15 @@ NOTES = [
      [("issue", None, None, None, None, "kitchen outlet broken, customer wants it replaced next week", "miller")],
      summary("the kitchen outlet is broken. the customer wants it replaced next week.", ["outlet broken", "replace next week"],
              [("problem", ["kitchen outlet broken"]), ("customer", ["replace it next week"])],
-             ["book the outlet replacement for next week"])),
+             [("replace the kitchen outlet", "next week")])),
     ("14:30", "Need 10 wall plugs and 15 meters of cable.", "pending",
      [("material", "wall plugs", 10, "pcs", None, None, None), ("material", "cable", 15, "m", None, None, None)],
      summary("10 wall plugs and 15 m of cable needed.", ["10 wall plugs", "15 m cable"],
-             [("material", ["10 wall plugs", "15 m cable"])], ["order 10 wall plugs and 15 m of cable"])),
+             [("material", ["10 wall plugs", "15 m cable"])], [("order 10 wall plugs and 15 m of cable", "none")])),
     ("16:40", "Remind me about the thing at the yard tomorrow.", "pending",
      [("unknown", None, None, None, None, None, None)],
      summary("a reminder about something at the yard tomorrow.", ["yard tomorrow"],
-             [("reminder", ["the thing at the yard", "tomorrow"])], ["check the thing at the yard tomorrow"])),
+             [("reminder", ["the thing at the yard", "tomorrow"])], [("check the thing at the yard", "tomorrow")])),
 ]
 
 
