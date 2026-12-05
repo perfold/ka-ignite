@@ -5,9 +5,13 @@ description = "hands-free voice notes for tradespeople, runs on a raspberry pi 5
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
+    "adafruit-circuitpython-rgb-display>=3.14.6 ; sys_platform == 'linux'",
     "faster-whisper>=1.2.1",
+    "gpiozero>=2.0.1.post3 ; sys_platform == 'linux'",
     "huggingface-hub>=2.6.0",
     "jinja2>=3.1.6",
+    "lgpio>=0.2.2.0 ; sys_platform == 'linux'",
     "llama-cpp-python>=0.3.38",
     "moonshine-voice>=0.1.6",
+    "pillow>=13.0.0",
 ]
