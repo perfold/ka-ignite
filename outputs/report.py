@@ -1,8 +1,10 @@
 """
 - the day's report from confirmed records, three files in data/reports/<day>/:
-  - takt-<day>.html: the laptop view. one file that opens offline: summaries, to-dos, mind maps, records,
-    with the pdf and the csv inside it, so one file over bluetooth is enough. each to-do can go into the
-    calendar (an .ics entry with an alert, on its due day) or into a message (a draft in the laptop's mail app)
+  - takt-<day>.html: the laptop view, laid out like the pocket app: notes by day (search, filter by job),
+    a note's summary, records, action items, calendar events, mind map and transcript, the to-dos by due day,
+    and the report. one file that opens offline with the pdf and the csv inside it, so one file over bluetooth
+    is enough. a to-do opens as a sheet: an e-mail draft (order, send, ask ...) for the laptop's mail app, or
+    a reminder (an .ics calendar entry with an alert on its due day), and mark as done
   - report-<day>.pdf: work report with hours, materials, problems and note summaries, for the customer to sign
   - orders-<day>.csv: materials to order, summed per item, unit and job
 - reads only confirmed rows (AGENTS.md) and the note summaries outputs/summarize.py wrote
@@ -27,6 +29,7 @@ ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "data" / "reports"
 COMPANY, WORKER = "demo handwerk gmbh", "max muster"  # demo values, change for a real company
 TODO_AT = "0800"  # calendar entries start at 08:00 on their due day, with an alert
+MAIL_VERBS = {"order", "send", "email", "e-mail", "write", "ask", "tell", "inform", "message"}  # else a reminder
 FONTS = {  # first file that exists wins: macos while developing, dejavu on the pi (sudo apt install fonts-dejavu-core)
     False: ["/System/Library/Fonts/Supplemental/Arial.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"],
     True: ["/System/Library/Fonts/Supplemental/Arial Bold.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"],
@@ -115,9 +118,12 @@ def notes(rows):
     for note_id, recs in grouped.items():
         s = clean(summary_of(note_id) or {})
         time, job = recs[0]["created_at"][11:16], next((r["job"] for r in recs if r["job"]), None)
+        first = next((label(r) for r in recs if r["type"] != "unknown"), recs[0]["transcript"])
         out.append({
             "id": note_id, "time": time, "job": job, "transcript": recs[0]["transcript"],
+            "title": first if len(first) <= 60 else first[:59].rsplit(" ", 1)[0] + "…",
             "summary": s.get("summary"), "todos": s.get("todos", []),
+            "bullets": [b.strip() + "." for b in (s.get("summary") or "").rstrip(".").split(". ") if b.strip()],
             "map": mindmap(job or f"note {time}", s["topics"]) if s.get("topics") else None,
             "records": [{"type": r["type"], "text": label(r)} for r in recs],
         })
@@ -247,21 +253,36 @@ def ics(todos):
     return "".join(ics_line(line) + "\r\n" for line in lines + ["END:VCALENDAR"]).encode()
 
 
-# the day's to-dos with their due date, calendar entry and mail draft
+# the day's to-dos: due date, and either a mail draft or a reminder (calendar entry). each note gets its own in "tasks"
 def todo_list(day, day_notes):
     todos = []
     for n in day_notes:
+        n["tasks"] = []
         for i, t in enumerate(n["todos"]):
             due = due_date(day, t["due"])
             context = f'from the voice note at {n["time"]}' + (f' ({n["job"]})' if n["job"] else "")
             context += f': {n["summary"] or n["transcript"]}'
-            todos.append({"key": f'{n["id"]}:{i}', "text": t["text"], "time": n["time"], "context": context,
-                          "date": due.isoformat(), "when": f"{due:%a} {due.day} {due:%b}".lower()})
-    for t in todos:
-        t["ics"] = base64.b64encode(ics([t])).decode()
-        t["mail"] = "mailto:?" + urlencode({"subject": t["text"], "body": f'{t["text"]}\n\n{t["context"]}'},
-                                           quote_via=quote)
+            text = t["text"]
+            todo = {"key": f'{n["id"]}:{i}', "index": len(todos), "text": text, "time": n["time"], "job": n["job"],
+                    "context": context, "date": due.isoformat(), "due": t["due"],
+                    "kind": "mail" if text.split()[0] in MAIL_VERBS else "reminder",
+                    "chip": f"{due:%a}, {due:%b} {due.day}".lower(), "group": f"{due:%A}, {due:%b} {due.day}".lower()}
+            if todo["kind"] == "mail":
+                todo["body"] = f"Hello,\n\n{text[0].upper() + text[1:]}.\n\n{context[0].upper() + context[1:]}\n\nBest regards\n{WORKER.title()}"
+                todo["mail"] = "mailto:?" + urlencode({"subject": text, "body": todo["body"]}, quote_via=quote)
+            else:
+                todo["ics"] = base64.b64encode(ics([todo])).decode()
+            todos.append(todo)
+            n["tasks"].append(todo)
     return todos
+
+
+# to-dos by due day, earliest first: [(day label, [to-dos])]
+def by_day(todos):
+    groups = defaultdict(list)
+    for t in sorted(todos, key=lambda t: (t["date"], t["time"])):
+        groups[t["group"]].append(t)
+    return list(groups.items())
 
 
 def attach(path):
@@ -271,8 +292,12 @@ def attach(path):
 def laptop_view(day, rows, day_notes, pdf, orders_csv):
     env = Environment(loader=FileSystemLoader(Path(__file__).parent), autoescape=True)
     todos = todo_list(day, day_notes)
+    d = date.fromisoformat(day)
     return env.get_template("laptop.html").render(
-        day=day, company=COMPANY, worker=WORKER, totals=totals(rows), notes=day_notes, todos=todos,
+        day=day, day_label=f"{d:%A}, {d:%b} {d.day} '{d:%y}".lower(), date_label=f"{d.day} {d:%b} {d.year}".lower(),
+        company=COMPANY, worker=WORKER, initials="".join(w[0] for w in WORKER.split()[:2]).upper(),
+        totals=totals(rows), notes=day_notes, todos=todos, todo_days=by_day(todos),
+        jobs=sorted({n["job"] for n in day_notes if n["job"]}),
         pdf=attach(pdf), csv=attach(orders_csv), all_ics=base64.b64encode(ics(todos)).decode())
 
 

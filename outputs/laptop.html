@@ -3,143 +3,443 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
 <title>takt · {{ day }}</title>
 <style>
-/* one file, nothing from the internet: it arrives on the laptop over bluetooth and opens offline */
+/* one file, nothing from the internet: it arrives on the laptop over bluetooth and opens offline.
+   laid out like the pocket app (dark, list by day, bottom tab bar, sheets), with takt's own name, colours and icons */
 :root {
-  --bg: #f2f3f0; --card: #ffffff; --ink: #1c1c1a; --mute: #596056; --line: #dcdfd8; --brand: #465740; --soft: #e4eadf;
-  --material: #2f9e44; --time: #d9930b; --issue: #e03131; --unknown: #868e96;
+  --bg: #000; --s1: #1c1c1e; --s2: #2c2c2e; --s3: #3a3a3c; --line: rgba(255, 255, 255, .1);
+  --ink: #fff; --ink2: #ebebf0; --mute: #8e8e93; --mute2: #636366; --accent: #8ce99a;
+  --material: #2f9e44; --time: #e8a317; --issue: #e03131; --unknown: #868e96; --mail: #74c0fc; --reminder: #ffa94d;
 }
 * { box-sizing: border-box; }
-body { margin: 0; background: var(--bg); color: var(--ink);
-  font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
-header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; padding: 16px 24px;
-  background: var(--card); border-bottom: 1px solid var(--line); }
-.brand { font-weight: 800; letter-spacing: .1em; color: var(--brand); }
-.meta { color: var(--mute); font-size: 14px; }
-main { max-width: 980px; margin: 0 auto; padding: 20px 24px 48px; }
-.totals { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
-.stat { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px;
-  color: var(--mute); font-size: 13px; }
-.stat b { display: block; font-size: 26px; line-height: 1.2; color: var(--ink); font-variant-numeric: tabular-nums; }
-.actions { display: flex; flex-wrap: wrap; gap: 10px; margin: 14px 0 0; }
-.btn { padding: 9px 14px; border-radius: 8px; background: var(--ink); color: #fff; text-decoration: none; font-weight: 600; }
-.btn.alt { background: var(--card); color: var(--ink); border: 1px solid var(--line); }
-h2 { font-size: 15px; margin: 30px 0 10px; }
-h2 small { font-weight: 400; color: var(--mute); }
-.todos { list-style: none; margin: 0; padding: 0; background: var(--card); border: 1px solid var(--line); border-radius: 12px; }
-.todos li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 10px; padding: 9px 14px; }
-.todos li + li { border-top: 1px solid var(--line); }
-.todos label { display: flex; flex: 1 1 260px; gap: 10px; align-items: baseline; cursor: pointer; }
-.todos input { accent-color: var(--brand); }
-.todos input:checked + span { text-decoration: line-through; color: var(--mute); }
-.todos .when { color: var(--mute); font-size: 13px; min-width: 76px; }
-.todos .act { font-size: 13px; color: var(--brand); text-decoration: none; border: 1px solid var(--line);
-  border-radius: 6px; padding: 1px 8px; }
-.todos .act:hover { border-color: var(--brand); }
-.todos time { color: var(--mute); font-size: 13px; min-width: 40px; text-align: right; }
-.note { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; margin-bottom: 12px; }
-.note .job { color: var(--mute); margin-left: 8px; }
-.summary { margin: 4px 0 10px; }
-.chips { display: flex; flex-wrap: wrap; gap: 6px; }
-.chip { border-left: 4px solid var(--k); background: var(--bg); border-radius: 6px; padding: 3px 10px; font-size: 14px; }
-.chip[data-type="material"] { --k: var(--material); }
-.chip[data-type="time"] { --k: var(--time); }
-.chip[data-type="issue"] { --k: var(--issue); }
-.chip[data-type="unknown"] { --k: var(--unknown); }
-details { margin-top: 10px; font-size: 14px; }
-details summary { cursor: pointer; color: var(--mute); }
-details p { color: var(--mute); margin: 6px 0 0; }
-.map { margin-top: 8px; overflow-x: auto; }
+html { background: var(--bg); }
+body { margin: 0; color: var(--ink); font: 17px/1.4 -apple-system, BlinkMacSystemFont, system-ui, "Segoe UI", Roboto, sans-serif;
+  -webkit-font-smoothing: antialiased; }
+a { color: inherit; text-decoration: none; }
+button, input, select { font: inherit; color: inherit; }
+button { background: none; border: 0; padding: 0; cursor: pointer; }
+svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round;
+  stroke-linejoin: round; flex: none; }
+[hidden] { display: none !important; }
+.app { max-width: 600px; margin: 0 auto; padding: 12px 20px 140px; }
+
+/* top bars */
+.top { display: flex; align-items: center; gap: 10px; height: 64px; position: sticky; top: 0; z-index: 5;
+  background: linear-gradient(var(--bg) 70%, transparent); }
+.round { width: 44px; height: 44px; border-radius: 50%; background: var(--s1); display: grid; place-items: center; flex: none; }
+.pill { height: 44px; padding: 0 16px; border-radius: 22px; background: var(--s1); display: flex; align-items: center;
+  gap: 8px; font-size: 15px; }
+.mark { font-weight: 800; letter-spacing: .12em; color: var(--accent); }
+.spacer { flex: 1; }
+.search { display: flex; align-items: center; gap: 10px; height: 46px; padding: 0 16px; border-radius: 23px;
+  background: var(--s1); color: var(--mute); margin: 4px 0 14px; }
+.search input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; color: var(--ink); font-size: 17px; }
+.search input::placeholder { color: var(--mute); }
+.top .search { flex: 1; margin: 0; }
+
+/* start: folder picker, day groups, rows */
+.folder { display: inline-flex; align-items: center; gap: 8px; position: relative; margin: 14px 0 6px; }
+.folder select { appearance: none; -webkit-appearance: none; border: 0; background: none; font-size: 22px;
+  font-weight: 700; padding-right: 26px; cursor: pointer; }
+.folder .down { position: absolute; right: 0; pointer-events: none; width: 18px; }
+.day { margin: 26px 0 4px; font-size: 13px; font-weight: 500; color: var(--mute); text-transform: uppercase; letter-spacing: .02em; }
+.list { list-style: none; margin: 0; padding: 0; }
+.row { display: flex; align-items: center; gap: 14px; padding: 14px 0; position: relative; }
+.row + .row::before { content: ""; position: absolute; top: 0; left: 40px; right: 0; border-top: 1px solid var(--line); }
+.row > a { display: flex; align-items: center; gap: 14px; flex: 1; min-width: 0; }
+.txt { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1; }
+.txt b { font-weight: 500; font-size: 17px; overflow-wrap: anywhere; }
+.txt small { font-size: 13px; color: var(--mute); }
+.thumb { width: 26px; height: 32px; border-radius: 4px; background: var(--s2); border: 1px solid var(--s3); flex: none;
+  display: flex; flex-direction: column; gap: 3px; padding: 6px 5px; }
+.thumb i { display: block; height: 2px; border-radius: 1px; background: var(--k, var(--mute2)); }
+[data-type="material"] { --k: var(--material); } [data-type="time"] { --k: var(--time); }
+[data-type="issue"] { --k: var(--issue); } [data-type="unknown"] { --k: var(--unknown); }
+.empty, .mute { color: var(--mute); }
+
+/* note detail */
+.seg { flex: 1; display: flex; justify-content: center; gap: 22px; font-size: 15px; }
+.seg button { color: var(--mute); padding: 8px 0; border-bottom: 2px solid transparent; }
+.seg button.on { color: var(--ink); font-weight: 600; border-color: var(--ink); }
+.date { color: var(--mute); font-size: 14px; margin: 18px 0 6px; }
+h1 { font-size: 30px; line-height: 1.2; margin: 0 0 12px; font-weight: 700; letter-spacing: -.01em; }
+.meta { display: flex; flex-wrap: wrap; gap: 6px 10px; color: var(--mute); font-size: 14px; margin-bottom: 22px; }
+.meta span { display: inline-flex; align-items: center; gap: 5px; }
+.meta svg.i { width: 15px; height: 15px; }
+.subtabs { display: flex; gap: 20px; border-bottom: 1px solid var(--line); margin-bottom: 8px; }
+.subtabs button { color: var(--mute); font-size: 15px; padding: 8px 0; margin-bottom: -1px; border-bottom: 2px solid transparent; }
+.subtabs button.on { color: var(--ink); border-color: var(--ink); }
+h2 { font-size: 22px; margin: 26px 0 10px; font-weight: 700; }
+h3.sub { font-size: 19px; margin: 6px 0 12px; }
+.bullets { margin: 0; padding-left: 22px; line-height: 1.55; color: var(--ink2); }
+.bullets li { margin-bottom: 8px; }
+.bullets li::marker { color: var(--ink); }
+hr { border: 0; border-top: 1px solid var(--line); margin: 26px 0 0; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.chip { display: inline-flex; align-items: center; gap: 6px; border-radius: 10px; background: var(--s1); padding: 6px 12px;
+  font-size: 15px; }
+.chips .chip[data-type] { border-left: 4px solid var(--k); }
+.card { background: var(--s1); border-radius: 18px; }
+.map-card { overflow: hidden; }
+.map { overflow-x: auto; padding: 22px 20px; }
 .map svg { display: block; max-width: 100%; height: auto; }
-.map path { fill: none; stroke: #b9c2b2; stroke-width: 1.5; }
-.map text { font: 13px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; fill: var(--ink); }
-.map .root rect { fill: var(--brand); }
-.map .root text { fill: #fff; font-weight: 700; }
-.map .topic rect { fill: var(--soft); }
-.map .topic text { font-weight: 600; }
-.map .point circle { fill: var(--brand); }
-.empty { color: var(--mute); }
-footer { color: var(--mute); font-size: 12px; margin-top: 32px; }
-@media (max-width: 640px) { .totals { grid-template-columns: repeat(2, 1fr); } main { padding: 14px; } }
-@media print { .actions { display: none; } body { background: #fff; } }
+.mindmap path { fill: none; stroke: #48484a; stroke-width: 1.5; }
+.mindmap text { font: 13px -apple-system, BlinkMacSystemFont, system-ui, sans-serif; fill: var(--ink2); }
+.mindmap .root rect { fill: var(--accent); }
+.mindmap .root text { fill: #000; font-weight: 700; }
+.mindmap .topic rect { fill: var(--s3); }
+.mindmap .topic text { fill: var(--ink); font-weight: 600; }
+.mindmap .point circle { fill: var(--accent); }
+.enlarge { width: 100%; display: flex; justify-content: center; align-items: center; gap: 8px; padding: 14px;
+  border-top: 1px solid var(--line); font-size: 15px; }
+.copyline { display: inline-flex; align-items: center; gap: 8px; margin-top: 26px; color: var(--mute); font-size: 14px; }
+.copyline svg.i { width: 16px; height: 16px; }
+.speaker { color: var(--mute); font-size: 14px; margin: 18px 0 6px; }
+.transcript { color: var(--ink2); line-height: 1.6; margin: 0; }
+
+/* to-dos */
+.page { margin-top: 18px; font-size: 24px; }
+.appicon { width: 48px; height: 48px; border-radius: 12px; background: var(--s2); display: grid; place-items: center; flex: none; }
+.appicon svg.i { width: 26px; height: 26px; stroke-width: 1.7; }
+.appicon.mail { color: var(--mail); } .appicon.reminder { color: var(--reminder); }
+.todo-row .txt b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.preview { margin-top: 6px; padding: 8px 12px; border-radius: 12px; background: var(--s1); color: var(--mute); font-size: 14px; }
+.preview span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.row > .review { flex: none; padding: 6px 14px; border-radius: 16px; background: var(--s1); color: var(--accent); font-size: 15px; }
+.todo-row.done .txt b { text-decoration: line-through; color: var(--mute); }
+.todo-row.done .review { color: var(--mute); }
+
+/* report: pocket's settings page */
+.profile { text-align: center; padding: 26px 0 8px; }
+.avatar { width: 88px; height: 88px; border-radius: 50%; background: var(--s2); color: var(--accent); display: inline-grid;
+  place-items: center; font-size: 30px; font-weight: 700; }
+.profile h1 { margin: 12px 0 2px; font-size: 26px; }
+.profile p { margin: 0; color: var(--mute); font-size: 15px; }
+.stats { display: grid; grid-template-columns: 1fr 1fr; margin: 22px 0 14px; }
+.stats div { padding: 14px 18px; color: var(--mute); font-size: 14px; }
+.stats div:nth-child(n+3) { border-top: 1px solid var(--line); }
+.stats div:nth-child(even) { border-left: 1px solid var(--line); }
+.stats b { display: block; color: var(--ink); font-size: 26px; font-weight: 700; }
+.links a { display: flex; align-items: center; gap: 14px; padding: 16px 18px; }
+.links a + a { border-top: 1px solid var(--line); }
+.links .go { color: var(--mute); }
+.foot { color: var(--mute2); font-size: 13px; text-align: center; margin-top: 26px; }
+
+/* bottom tab bar */
+.tabs { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); width: min(420px, calc(100% - 32px));
+  display: flex; padding: 6px; border-radius: 32px; background: rgba(28, 28, 30, .86); z-index: 10;
+  -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px); box-shadow: 0 8px 30px rgba(0, 0, 0, .5); }
+.tabs a { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 7px 0 6px;
+  border-radius: 26px; font-size: 11px; color: var(--ink2); }
+.tabs a.on { background: var(--s2); color: var(--ink); font-weight: 600; }
+
+/* sheets */
+dialog.sheet { border: 0; padding: 0 20px 22px; margin: auto auto 0; width: min(600px, 100%); max-width: 100%;
+  max-height: 92vh; border-radius: 28px 28px 0 0; background: var(--s1); color: var(--ink); overflow-y: auto; }
+dialog.sheet[open] { animation: up .28s cubic-bezier(.2, .8, .2, 1); }
+dialog.sheet:focus { outline: 0; }
+dialog::backdrop { background: rgba(0, 0, 0, .55); }
+@keyframes up { from { transform: translateY(40px); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { dialog.sheet[open] { animation: none; } }
+.grab { width: 38px; height: 5px; border-radius: 3px; background: var(--s3); margin: 8px auto 6px; }
+.sheet-top { display: flex; justify-content: space-between; margin-bottom: 4px; }
+.sheet-top .round { background: var(--s2); }
+.sheet .appicon.big { width: 96px; height: 96px; border-radius: 24px; margin: 0 auto 14px; }
+.sheet .appicon.big svg.i { width: 50px; height: 50px; stroke-width: 1.5; }
+.sheet h2 { text-align: center; font-size: 24px; margin: 0 0 16px; }
+.sheet .chips { justify-content: center; margin-bottom: 16px; }
+.sheet .chip { background: transparent; border: 1px solid var(--s3); border-radius: 18px; font-size: 14px; }
+.sheet .chip svg.i { width: 15px; height: 15px; }
+.draft { background: var(--s2); padding: 4px 18px 16px; margin-bottom: 16px; }
+.draft-head { display: flex; justify-content: space-between; align-items: center; color: var(--mute); font-size: 15px;
+  padding: 12px 0; border-bottom: 1px solid var(--line); }
+.draft p { margin: 12px 0 0; color: var(--ink2); font-size: 16px; line-height: 1.5; white-space: pre-line; }
+.draft .subject { padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+.draft .ctx { color: var(--mute); font-size: 14px; }
+.btn-primary, .btn-secondary { display: block; width: 100%; text-align: center; padding: 15px; border-radius: 26px;
+  font-weight: 600; font-size: 17px; margin-top: 10px; }
+.btn-primary { background: #fff; color: #000; }
+.btn-secondary { background: var(--s2); }
+.copied { color: var(--accent) !important; }
+dialog.mapview { width: min(1100px, 96vw); border-radius: 22px; margin: auto; padding: 0 20px 20px; }
+dialog.mapview svg { width: 100%; height: auto; }
 </style>
 </head>
 <body>
-<header>
-  <span class="brand">takt</span>
-  <span class="meta">daily report · {{ day }} · {{ worker }} · {{ company }}</span>
-</header>
-<main>
-  <div class="totals">
-    <div class="stat"><b>{{ totals.hours }}</b>hours</div>
-    <div class="stat"><b>{{ totals.materials }}</b>materials to order</div>
-    <div class="stat"><b>{{ totals.issues }}</b>problems</div>
-    <div class="stat"><b>{{ todos|length }}</b>to-dos</div>
-  </div>
-  <div class="actions">
-    <a class="btn" download="{{ pdf.name }}" href="data:application/pdf;base64,{{ pdf.data }}">work report (pdf)</a>
-    <a class="btn alt" download="{{ csv.name }}" href="data:text/csv;base64,{{ csv.data }}">order list (csv)</a>
-    {% if todos %}<a class="btn alt" download="todos-{{ day }}.ics" href="data:text/calendar;base64,{{ all_ics }}">all to-dos to calendar</a>{% endif %}
-  </div>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/></symbol>
+  <symbol id="i-filter" viewBox="0 0 24 24"><path d="M4 7h16M7 12h10M10 17h4"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="i-left" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></symbol>
+  <symbol id="i-right" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="3"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+  <symbol id="i-home" viewBox="0 0 24 24"><path d="M4 11.5 12 5l8 6.5V19a1 1 0 0 1-1 1h-4.5v-5h-5v5H5a1 1 0 0 1-1-1z"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="m8.5 12.2 2.4 2.4 4.6-4.9"/></symbol>
+  <symbol id="i-doc" viewBox="0 0 24 24"><path d="M7 3.5h7l4 4V20a.5.5 0 0 1-.5.5h-10A.5.5 0 0 1 7 20z"/><path d="M14 3.5V8h4M9.5 12h5M9.5 15.5h5"/></symbol>
+  <symbol id="i-mail" viewBox="0 0 24 24"><rect x="3.5" y="5.5" width="17" height="13" rx="2.5"/><path d="m4.5 7 7.5 6 7.5-6"/></symbol>
+  <symbol id="i-cal" viewBox="0 0 24 24"><rect x="4" y="5.5" width="16" height="14.5" rx="2.5"/><path d="M4 10h16M8.5 3.5v4M15.5 3.5v4"/><path d="M8 14h2M11.5 14h2M15 14h1"/></symbol>
+  <symbol id="i-table" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="2"/><path d="M4 10h16M4 14.5h16M10 10v9"/></symbol>
+  <symbol id="i-expand" viewBox="0 0 24 24"><path d="M14 5h5v5M10 19H5v-5M19 5l-6 6M5 19l6-6"/></symbol>
+  <symbol id="i-person" viewBox="0 0 24 24"><circle cx="12" cy="8.5" r="3.5"/><path d="M5.5 19.5a6.5 6.5 0 0 1 13 0"/></symbol>
+  <symbol id="i-tag" viewBox="0 0 24 24"><path d="M4 12.5V5a1 1 0 0 1 1-1h7.5l7.5 7.5-8.5 8.5z"/><circle cx="8.5" cy="8.5" r="1.3"/></symbol>
+  <symbol id="i-stack" viewBox="0 0 24 24"><path d="m12 4 8 4-8 4-8-4z"/><path d="m4 12 8 4 8-4M4 16l8 4 8-4"/></symbol>
+</svg>
+{% macro icon(name) %}<svg class="i"><use href="#i-{{ name }}"/></svg>{% endmacro %}
+{% macro todo_row(t) %}
+<li class="row todo-row" data-key="{{ t.key }}" data-text="{{ (t.text ~ ' ' ~ (t.job or ''))|lower }}">
+  <span class="appicon {{ t.kind }}">{{ icon('mail' if t.kind == 'mail' else 'cal') }}</span>
+  <span class="txt"><b>{{ t.text }}</b>{% if t.kind == 'mail' %}<span class="preview"><span>{{ t.body.split('\n\n')[1:]|join(' ')|replace('\n', ' ') }}</span></span>{% endif %}</span>
+  <a class="review" href="#todo-{{ t.index }}">review</a>
+</li>
+{% endmacro %}
+<div class="app">
 
-  <h2>to-dos <small>calendar adds it with an alert on its day · message opens a mail draft · ticks stay in this browser</small></h2>
-  {% if todos %}
-  <ul class="todos">
-    {% for t in todos %}
-    <li>
-      <label><input type="checkbox" data-key="{{ t.key }}"><span>{{ t.text }}</span></label>
-      <span class="when" title="due">{{ t.when }}</span>
-      <a class="act" download="todo-{{ loop.index }}.ics" href="data:text/calendar;base64,{{ t.ics }}">calendar</a>
-      <a class="act" href="{{ t.mail }}">message</a>
-      <time title="note">{{ t.time }}</time>
-    </li>
-    {% endfor %}
-  </ul>
-  {% else %}
-  <p class="empty">nothing left to do.</p>
-  {% endif %}
-
-  <h2>notes <small>{{ notes|length }} confirmed on the device</small></h2>
-  {% for n in notes %}
-  <article class="note">
-    <b>{{ n.time }}</b>{% if n.job %}<span class="job">{{ n.job }}</span>{% endif %}
-    <p class="summary">{{ n.summary or n.transcript }}</p>
-    <div class="chips">
-      {% for r in n.records %}<span class="chip" data-type="{{ r.type }}">{{ r.text }}</span>{% endfor %}
+  <section class="view" id="v-start">
+    <div class="top">
+      <span class="pill mark">takt</span>
+      <span class="spacer"></span>
+      <span class="pill">{{ icon('person') }}{{ worker }}</span>
     </div>
-    {% if n.map %}{% set m = n.map %}
-    <details open><summary>mind map</summary><div class="map">
-      <svg viewBox="0 0 {{ m.w }} {{ m.h }}" width="{{ m.w }}" height="{{ m.h }}" role="img" aria-label="mind map of the note">
-        {% for d in m.links %}<path d="{{ d }}"/>{% endfor %}
-        {% for node in m.nodes %}
-        <g class="{{ node.kind }}">
-          {% if node.kind == "point" %}
-          <circle cx="{{ node.x + 4 }}" cy="{{ node.y }}" r="3"/>
-          <text x="{{ node.x + 12 }}" y="{{ node.y + 4.5 }}">{{ node.text }}</text>
-          {% else %}
-          <rect x="{{ node.x }}" y="{{ node.y - 12 }}" width="{{ node.w }}" height="24" rx="12"/>
-          <text x="{{ node.x + 11 }}" y="{{ node.y + 4.5 }}">{{ node.text }}</text>
-          {% endif %}
-        </g>
-        {% endfor %}
-      </svg>
-    </div></details>
-    {% endif %}
-    <details><summary>what was said</summary><p>“{{ n.transcript }}”</p></details>
-  </article>
-  {% else %}
-  <p class="empty">no confirmed notes this day.</p>
+    <label class="search">{{ icon('search') }}<input id="q" type="search" placeholder="search" aria-label="search notes">{{ icon('filter') }}</label>
+    <div class="folder">{{ icon('folder') }}
+      <select id="job" aria-label="job"><option value="">all</option>{% for j in jobs %}<option>{{ j }}</option>{% endfor %}</select>
+      <svg class="i down"><use href="#i-down"/></svg>
+    </div>
+    <h2 class="day">{{ day_label }}</h2>
+    <ul class="list" id="notes">
+      {% for n in notes %}
+      <li class="row note-row" data-job="{{ n.job or '' }}" data-text="{{ (n.title ~ ' ' ~ (n.summary or '') ~ ' ' ~ n.transcript ~ ' ' ~ (n.job or ''))|lower }}">
+        <a href="#note-{{ loop.index0 }}">
+          <span class="thumb">{% for r in n.records[:4] %}<i data-type="{{ r.type }}"></i>{% endfor %}</span>
+          <span class="txt"><b>{{ n.title }}</b>
+            <small>{{ n.time }} • {{ n.records|length }} record{{ '' if n.records|length == 1 else 's' }}{% if n.job %} • {{ n.job }}{% endif %}</small></span>
+        </a>
+      </li>
+      {% endfor %}
+    </ul>
+    <p class="empty" id="none" {% if notes %}hidden{% endif %}>{{ 'nothing found.' if notes else 'no confirmed notes this day.' }}</p>
+  </section>
+
+  {% for n in notes %}{% set ni = loop.index0 %}
+  <section class="view detail" id="v-note-{{ ni }}" hidden>
+    <div class="top">
+      <a class="round" href="#start" aria-label="back">{{ icon('left') }}</a>
+      <div class="seg"><button data-seg="transcript">transcript</button><button data-seg="summary" class="on">summary</button></div>
+      <button class="round" data-copy="{{ n.summary or n.transcript }}" aria-label="copy summary">{{ icon('copy') }}</button>
+    </div>
+    <p class="date">{{ n.time }}, {{ date_label }}</p>
+    <h1>{{ n.title }}</h1>
+    <div class="meta">
+      <span>{{ icon('tag') }}job: {{ n.job or 'none' }}</span>
+      <span>{{ icon('stack') }}{{ n.records|length }} record{{ '' if n.records|length == 1 else 's' }}</span>
+      <span>{{ icon('check') }}confirmed on the device</span>
+    </div>
+    <div class="part" data-part="summary">
+      <div class="subtabs"><button class="on" data-sub="notes">notes</button><button data-sub="tasks">tasks</button></div>
+      <div data-subpart="notes">
+        <h2>summary</h2>
+        <ul class="bullets">{% for b in n.bullets %}<li>{{ b }}</li>{% endfor %}</ul>
+        <hr><h2>records</h2>
+        <div class="chips">{% for r in n.records %}<span class="chip" data-type="{{ r.type }}">{{ r.text }}</span>{% endfor %}</div>
+        <hr><h2>action items</h2>
+        {% if n.tasks %}<ul class="bullets">{% for t in n.tasks %}<li>{{ t.text }}</li>{% endfor %}</ul>
+        {% else %}<p class="mute">no action items in this note.</p>{% endif %}
+        <hr><h2>calendar events</h2>
+        {% set dated = n.tasks|rejectattr('due', 'equalto', 'none')|list %}
+        {% if dated %}<ul class="bullets">{% for t in dated %}<li>{{ t.chip }} · {{ t.text }}</li>{% endfor %}</ul>
+        {% else %}<p class="mute">no calendar events in this note.</p>{% endif %}
+        {% if n.map %}{% set m = n.map %}
+        <hr><h2>visuals</h2><h3 class="sub">mind map</h3>
+        <div class="card map-card">
+          <div class="map">
+            <svg class="mindmap" viewBox="0 0 {{ m.w }} {{ m.h }}" width="{{ m.w }}" height="{{ m.h }}" role="img" aria-label="mind map of the note">
+              {% for d in m.links %}<path d="{{ d }}"/>{% endfor %}
+              {% for node in m.nodes %}<g class="{{ node.kind }}">
+                {% if node.kind == "point" %}<circle cx="{{ node.x + 4 }}" cy="{{ node.y }}" r="3"/><text x="{{ node.x + 12 }}" y="{{ node.y + 4.5 }}">{{ node.text }}</text>
+                {% else %}<rect x="{{ node.x }}" y="{{ node.y - 12 }}" width="{{ node.w }}" height="24" rx="12"/><text x="{{ node.x + 11 }}" y="{{ node.y + 4.5 }}">{{ node.text }}</text>{% endif %}
+              </g>{% endfor %}
+            </svg>
+          </div>
+          <button class="enlarge" data-enlarge>enlarge diagram {{ icon('expand') }}</button>
+        </div>
+        {% endif %}
+        <button class="copyline" data-copy="{{ n.summary or n.transcript }}">{{ icon('copy') }}copy summary</button>
+      </div>
+      <div data-subpart="tasks" hidden>
+        {% if n.tasks %}<ul class="list">{% for t in n.tasks %}{{ todo_row(t) }}{% endfor %}</ul>
+        {% else %}<p class="mute">no tasks in this note.</p>{% endif %}
+      </div>
+    </div>
+    <div class="part" data-part="transcript" hidden>
+      <p class="speaker">worker · {{ n.time }}</p>
+      <p class="transcript">{{ n.transcript }}</p>
+    </div>
+  </section>
   {% endfor %}
-  <footer>made on the device from voice notes the worker confirmed. processed offline, sent over bluetooth.</footer>
-</main>
+
+  <section class="view" id="v-todos" hidden>
+    <div class="top"><label class="search">{{ icon('search') }}<input id="tq" type="search" placeholder="search actions" aria-label="search to-dos">{{ icon('filter') }}</label></div>
+    <h1 class="page">my to-dos</h1>
+    {% for label, items in todo_days %}
+    <div class="group">
+      <h2 class="day">{{ label }}</h2>
+      <ul class="list">{% for t in items %}{{ todo_row(t) }}{% endfor %}</ul>
+    </div>
+    {% else %}<p class="empty">nothing left to do.</p>{% endfor %}
+  </section>
+
+  <section class="view" id="v-report" hidden>
+    <div class="profile"><span class="avatar">{{ initials }}</span><h1>{{ worker }}</h1><p>{{ company }} · {{ day }}</p></div>
+    <div class="card stats">
+      <div><b>{{ totals.hours }}</b>hours</div>
+      <div><b>{{ totals.materials }}</b>materials to order</div>
+      <div><b>{{ totals.issues }}</b>problems</div>
+      <div><b>{{ todos|length }}</b>to-dos</div>
+    </div>
+    <div class="card links">
+      <a download="{{ pdf.name }}" href="data:application/pdf;base64,{{ pdf.data }}"><span class="appicon">{{ icon('doc') }}</span>
+        <span class="txt"><b>work report (pdf)</b><small>hours, materials, problems, for the customer to sign</small></span><span class="go">{{ icon('right') }}</span></a>
+      <a download="{{ csv.name }}" href="data:text/csv;base64,{{ csv.data }}"><span class="appicon">{{ icon('table') }}</span>
+        <span class="txt"><b>order list (csv)</b><small>materials to order, opens in excel</small></span><span class="go">{{ icon('right') }}</span></a>
+      {% if todos %}<a download="todos-{{ day }}.ics" href="data:text/calendar;base64,{{ all_ics }}"><span class="appicon reminder">{{ icon('cal') }}</span>
+        <span class="txt"><b>all to-dos to calendar</b><small>one entry with an alert per to-do</small></span><span class="go">{{ icon('right') }}</span></a>{% endif %}
+    </div>
+    <p class="foot">made on the device from voice notes the worker confirmed. processed offline, sent over bluetooth.</p>
+  </section>
+</div>
+
+<nav class="tabs" aria-label="sections">
+  <a href="#start" data-tab="start">{{ icon('home') }}start</a>
+  <a href="#todos" data-tab="todos">{{ icon('check') }}to-dos</a>
+  <a href="#report" data-tab="report">{{ icon('doc') }}report</a>
+</nav>
+
+{% for t in todos %}
+<dialog class="sheet" id="todo-{{ t.index }}" aria-label="{{ t.text }}">
+  <div class="grab"></div>
+  <div class="sheet-top"><button class="round" data-close aria-label="close">{{ icon('close') }}</button>
+    <button class="round" data-copy="{{ t.body if t.kind == 'mail' else t.text ~ '\n\n' ~ t.context }}" aria-label="copy">{{ icon('copy') }}</button></div>
+  <div class="appicon big {{ t.kind }}">{{ icon('mail' if t.kind == 'mail' else 'cal') }}</div>
+  <h2>{{ t.text }}</h2>
+  <div class="chips">
+    <span class="chip">{{ icon('person') }}for you</span>
+    <span class="chip">{{ icon('cal') }}{{ t.chip }}</span>
+    <span class="chip">{{ icon('doc') }}note {{ t.time }}{% if t.job %} · {{ t.job }}{% endif %}</span>
+  </div>
+  <div class="card draft">
+    {% if t.kind == 'mail' %}
+    <div class="draft-head"><span>send e-mail</span></div>
+    <p class="subject"><b>subject:</b> {{ t.text }}</p>
+    <p>{{ t.body }}</p>
+    {% else %}
+    <div class="draft-head"><span>reminder · {{ t.chip }}, 08:00</span></div>
+    <p>{{ t.text }}</p>
+    <p class="ctx">{{ t.context }}</p>
+    {% endif %}
+  </div>
+  {% if t.kind == 'mail' %}<a class="btn-primary" href="{{ t.mail }}">send e-mail</a>
+  {% else %}<a class="btn-primary" download="todo-{{ t.index + 1 }}.ics" href="data:text/calendar;base64,{{ t.ics }}">add to calendar</a>{% endif %}
+  <button class="btn-secondary" data-done="{{ t.key }}">mark as done</button>
+</dialog>
+{% endfor %}
+<dialog class="sheet mapview" id="mapview" aria-label="mind map">
+  <div class="grab"></div>
+  <div class="sheet-top"><button class="round" data-close aria-label="close">{{ icon('close') }}</button></div>
+  <div class="map-big"></div>
+</dialog>
+
 <script>
-// ticks live in this browser only: the file came over bluetooth and has no server to save them to
-for (const box of document.querySelectorAll("[data-key]")) {
-  const key = "takt:" + box.dataset.key;
-  box.checked = localStorage.getItem(key) === "1";
-  box.onchange = () => localStorage.setItem(key, box.checked ? "1" : "0");
+// everything runs from this one file: views by #hash, ticks and searches stay in this browser
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+let view = "start", first = true;
+
+function route() {
+  const h = location.hash.slice(1) || "start";
+  const sheet = /^todo-\d+$/.test(h) ? document.getElementById(h) : null;
+  for (const d of $$("dialog[open]")) if (d !== sheet) d.close();
+  if (sheet) {
+    if (first) show("todos");  // opened straight from a link: the to-dos behind it
+    first = false;
+    if (!sheet.open) sheet.showModal();
+    return;
+  }
+  first = false;
+  show(document.getElementById("v-" + h) ? h : "start");
 }
+
+function show(name) {
+  view = name;
+  for (const v of $$(".view")) v.hidden = v.id !== "v-" + name;
+  $(".tabs").hidden = name.startsWith("note-");
+  for (const a of $$(".tabs a")) a.classList.toggle("on", a.dataset.tab === name);
+  scrollTo(0, 0);
+}
+
+// a closed sheet goes back to the view behind it, without a new history step
+for (const d of $$("dialog")) {
+  d.addEventListener("close", () => { if (location.hash.slice(1) === d.id) history.replaceState(null, "", "#" + view); });
+  d.addEventListener("click", e => { if (e.target === d) d.close(); });  // tap outside the sheet
+}
+
+document.addEventListener("click", e => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  const detail = b.closest(".detail");
+  if (b.dataset.seg) {
+    for (const s of $$(".seg button", detail)) s.classList.toggle("on", s === b);
+    for (const p of $$(".part", detail)) p.hidden = p.dataset.part !== b.dataset.seg;
+  } else if (b.dataset.sub) {
+    for (const s of $$(".subtabs button", detail)) s.classList.toggle("on", s === b);
+    for (const p of $$("[data-subpart]", detail)) p.hidden = p.dataset.subpart !== b.dataset.sub;
+  } else if ("close" in b.dataset) {
+    b.closest("dialog").close();
+  } else if ("copy" in b.dataset) {
+    navigator.clipboard?.writeText(b.dataset.copy).then(() => {
+      b.classList.add("copied");
+      setTimeout(() => b.classList.remove("copied"), 1200);
+    });
+  } else if ("enlarge" in b.dataset) {
+    $("#mapview .map-big").replaceChildren($(".mindmap", b.closest(".map-card")).cloneNode(true));
+    $("#mapview").showModal();
+  } else if (b.dataset.done) {
+    const key = "takt:done:" + b.dataset.done;
+    localStorage.getItem(key) ? localStorage.removeItem(key) : localStorage.setItem(key, "1");
+    paintDone();
+  }
+});
+
+function paintDone() {
+  for (const r of $$(".todo-row")) r.classList.toggle("done", !!localStorage.getItem("takt:done:" + r.dataset.key));
+  for (const b of $$("[data-done]")) b.textContent = localStorage.getItem("takt:done:" + b.dataset.done) ? "mark as open" : "mark as done";
+}
+
+function filterNotes() {
+  const q = $("#q").value.trim().toLowerCase(), job = $("#job").value;
+  let shown = 0;
+  for (const r of $$(".note-row")) {
+    r.hidden = (job && r.dataset.job !== job) || (q && !r.dataset.text.includes(q));
+    shown += !r.hidden;
+  }
+  if ($$(".note-row").length) $("#none").hidden = shown > 0;
+}
+
+function filterTodos() {
+  const q = $("#tq").value.trim().toLowerCase();
+  for (const r of $$("#v-todos .todo-row")) r.hidden = q && !r.dataset.text.includes(q);
+  for (const g of $$("#v-todos .group")) g.hidden = !$(".todo-row:not([hidden])", g);
+}
+
+$("#q").addEventListener("input", filterNotes);
+$("#job").addEventListener("change", filterNotes);
+$("#tq")?.addEventListener("input", filterTodos);
+addEventListener("hashchange", route);
+paintDone();
+route();
 </script>
 </body>
 </html>

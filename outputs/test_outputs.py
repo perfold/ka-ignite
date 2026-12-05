@@ -56,8 +56,10 @@ assert all(len(line.encode()) <= 75 for line in cal.split("\r\n")) and "\r\n " i
 day = report.latest_day()
 html, pdf, orders_csv = report.write(day, out=tmp / "reports")
 page = html.read_text()
-assert page.count("<svg") == 4 and "call the plumber about the drain" in page and "data:application/pdf;base64," in page
-assert page.count('href="data:text/calendar;base64,') == 6 and "mailto:?subject=call%20the%20plumber%20about%20the%20drain" in page
+assert page.count('class="mindmap"') == 4 and "call the plumber about the drain" in page and "data:application/pdf;base64," in page
+# order -> mail draft, the rest -> reminder (calendar entry), plus one calendar file with all of them
+assert page.count('href="data:text/calendar;base64,') == 3 + 1 and page.count('href="mailto:?subject=order%20') == 2
+assert page.count('<dialog class="sheet" id="todo-') == 5
 assert "yard" not in page, "pending notes stay out of the report"
 assert pdf.stat().st_size > 1000
 assert orders_csv.read_text(encoding="utf-8-sig").splitlines()[1:] == ["tile adhesive;3;bag;miller", "wood screws 6x60;2;box;miller"]
