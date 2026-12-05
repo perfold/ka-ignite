@@ -4,6 +4,7 @@
 - the model can only answer with json that fits our record shapes (a grammar built from a json schema)
 - a note can start with an optional keyword (order, hours, problem) that fixes its record type
 - reads the fixed part of the prompt (instructions and examples) once at startup and reuses it for every note
+- tidies every answer with plain rules (pipeline/clean.py): sizes, job, units, impossible values
 - prints the records and how long the language model took
 - downloads the model into models/ on first run, works offline after that
 - run from the repo root: uv run python -m pipeline.extract "need ten wall plugs" ["another note" ...]
@@ -20,6 +21,9 @@ from huggingface_hub import hf_hub_download
 from huggingface_hub.errors import LocalEntryNotFoundError
 from jinja2.sandbox import ImmutableSandboxedEnvironment
 from llama_cpp import Llama, LlamaGrammar, LlamaState
+from llama_cpp.llama_grammar import json_schema_to_gbnf
+
+from pipeline import clean
 
 ROOT = Path(__file__).resolve().parent.parent
 MODELS_DIR = ROOT / "models"
@@ -36,9 +40,8 @@ MATERIAL = {
         "item": {"type": "string"},
         "quantity": {"type": "number"},
         "unit": {"type": "string"},
-        "job": {"type": ["string", "null"]},
     },
-    "required": ["type", "item", "quantity", "unit", "job"],
+    "required": ["type", "item", "quantity", "unit"],
     "additionalProperties": False,
 }
 TIME = {
@@ -47,9 +50,8 @@ TIME = {
         "type": {"const": "time"},
         "hours": {"type": "number"},
         "description": {"type": "string"},
-        "job": {"type": ["string", "null"]},
     },
-    "required": ["type", "hours", "description", "job"],
+    "required": ["type", "hours", "description"],
     "additionalProperties": False,
 }
 ISSUE = {
@@ -57,11 +59,11 @@ ISSUE = {
     "properties": {
         "type": {"const": "issue"},
         "description": {"type": "string"},
-        "job": {"type": ["string", "null"]},
     },
-    "required": ["type", "description", "job"],
+    "required": ["type", "description"],
     "additionalProperties": False,
 }
+# no job field: the model guessed rooms and trades as jobs, so clean.find_job takes it from an explicit phrase
 # the whole answer is a list, since one note can give several records
 SCHEMA = {
     "type": "object",
@@ -73,14 +75,14 @@ SCHEMA = {
 # optional first word of a note that fixes its record type, so the model doesn't have to guess it
 # not final: check that moonshine hears each word reliably before telling workers to use them
 KEYWORDS = {"order": "material", "hours": "time", "problem": "issue"}
-SHAPES = {"material": MATERIAL, "time": TIME, "issue": ISSUE}
+TYPES = ["material", "time", "issue"]  # same order as the shapes in SCHEMA's anyOf
 
 SYSTEM_PROMPT = """You turn a tradesperson's spoken work note into records.
 Record types:
-- material: something to order or that was used. item, quantity as a number, unit as a short singular word (box, pcs, m, roll, bag, tube). Use pcs for things counted one by one.
+- material: something to order or that was used. item is the thing itself with its size if one was said (4x40 screws, 22mm elbows), quantity as a number, unit as a short singular word (box, pcs, m, roll, bag, tube). Use pcs for things counted one by one.
 - time: work that was done. hours as a number and a short description of the task.
 - issue: a problem or something to follow up. A short description.
-job is the customer or site name if the note says one, otherwise null.
+Descriptions have at most 8 words, like a line on a work order: what and where, no filler.
 One note can give several records. Only record what the note says, never add things it doesn't mention.
 The note comes from speech recognition and can contain misheard words. Read it the way a tradesperson most likely meant it.
 Write sizes in short form (four by forty becomes 4x40) and descriptions in lowercase."""
@@ -92,27 +94,27 @@ EXAMPLES = [
     (
         "grab three rolls of insulating tape and a box of two hundred millimetre cable ties for the schmidt job",
         [
-            {"type": "material", "item": "insulating tape", "quantity": 3, "unit": "roll", "job": "schmidt"},
-            {"type": "material", "item": "200mm cable ties", "quantity": 1, "unit": "box", "job": "schmidt"},
+            {"type": "material", "item": "insulating tape", "quantity": 3, "unit": "roll"},
+            {"type": "material", "item": "200mm cable ties", "quantity": 1, "unit": "box"},
         ],
     ),
     (
         "rewired the garage lights, about two hours",
-        [{"type": "time", "hours": 2, "description": "rewired garage lights", "job": None}],
+        [{"type": "time", "hours": 2, "description": "rewired garage lights"}],
     ),
     (
         "boiler at the becker job is leaking at the pressure valve, someone needs to look at it tomorrow",
-        [{"type": "issue", "description": "boiler leaking at pressure valve, check tomorrow", "job": "becker"}],
+        [{"type": "issue", "description": "boiler leaking at pressure valve, check tomorrow"}],
     ),
     (
         "need a bag of tile adhesive",
-        [{"type": "material", "item": "tile adhesive", "quantity": 1, "unit": "bag", "job": None}],
+        [{"type": "material", "item": "tile adhesive", "quantity": 1, "unit": "bag"}],
     ),
     (
         "fitted the new sink in the utility room, took about an hour and a half. also we're out of silicone, need two tubes",
         [
-            {"type": "time", "hours": 1.5, "description": "fitted new sink in utility room", "job": None},
-            {"type": "material", "item": "silicone", "quantity": 2, "unit": "tube", "job": None},
+            {"type": "time", "hours": 1.5, "description": "fitted new sink in utility room"},
+            {"type": "material", "item": "silicone", "quantity": 2, "unit": "tube"},
         ],
     ),
 ]
@@ -137,20 +139,21 @@ def split_keyword(transcript: str) -> tuple[str | None, str]:
     return record_type, rest.strip()
 
 
-# json schema for the answer: any record type, or only the one the keyword named
-def schema_for(record_type: str | None) -> dict:
-    if record_type is None:
-        return SCHEMA
-    records = {"type": "array", "items": SHAPES[record_type], "minItems": 1}
-    if record_type != "material":
-        records["maxItems"] = 1  # one time or issue entry per note, while an order can list several items
-    return {"type": "object", "properties": {"records": records}, "required": ["records"], "additionalProperties": False}
-
-
-# the grammar for each answer shape, built once and reused
+# the grammar for each answer shape, built once and reused. with a keyword, the first record has to be
+# that type and any further ones are free, so "order screws ... and tiling took two hours" keeps its time record
 @cache
 def grammar_for(record_type: str | None) -> LlamaGrammar:
-    return LlamaGrammar.from_json_schema(json.dumps(schema_for(record_type)), verbose=False)
+    gbnf = json_schema_to_gbnf(json.dumps(SCHEMA))
+    if record_type is not None:  # json schema's prefixItems would say this, but the grammar converter ignores it
+        old = 'records ::= "[" space (records-item ("," space records-item)*)? "]" space'
+        new = f'records ::= "[" space records-item-{TYPES.index(record_type)} ("," space records-item)* "]" space'
+        if old not in gbnf:
+            raise RuntimeError(
+                "llama-cpp-python now writes its grammar differently, so keywords can't be applied. "
+                "update grammar_for in pipeline/extract.py to match its new output"
+            )
+        gbnf = gbnf.replace(old, new)
+    return LlamaGrammar.from_string(gbnf, verbose=False)
 
 
 # load the model once at startup, then reuse it for every note
@@ -197,8 +200,10 @@ def cache_prefix(model: Llama) -> LlamaState:
 
 # one transcript in, a list of record dicts and how long it took in ms out
 def extract(model: Llama, prefix: LlamaState, transcript: str) -> tuple[list[dict], int]:
-    record_type, note = split_keyword(transcript)
-    tokens = chat_tokens(model, build_messages(note))
+    record_type, _note = split_keyword(transcript)
+    # the model reads the whole note, keyword included: "hours. three and a half" means more than "three and a half".
+    # the keyword itself works through the grammar. sizes go short first: "six by sixty" -> "6x60"
+    tokens = chat_tokens(model, build_messages(clean.compact_text(transcript)))
     start = time.perf_counter()
     if tokens[: prefix.n_tokens] == list(prefix.input_ids[: prefix.n_tokens]):
         model.load_state(prefix)  # back to "instructions and examples read", so only the note's tokens get read
@@ -217,7 +222,7 @@ def extract(model: Llama, prefix: LlamaState, transcript: str) -> tuple[list[dic
         records = json.loads(content)["records"]
     except json.JSONDecodeError:
         records = []  # only if max_tokens cut the json off. the caller saves an unknown row instead
-    return records, ms
+    return clean.tidy(records, transcript), ms  # the whole transcript, so the rules also see the keyword sentence
 
 
 def main():
