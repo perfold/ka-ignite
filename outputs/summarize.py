@@ -1,9 +1,14 @@
 """
-- one language-model pass per note: a short summary, up to 4 points for the device screen, mind map topics and to-dos
+- per note: a short summary, up to 4 points for the device screen, mind map topics and to-dos
+- summary, screen points and mind map come from the note's records: instant, and nothing made up. on the pi the
+  1.2b model wrote fluent summaries that were wrong ("fixed the light switch" when it still had to be fixed)
+- to-dos come from the records too (order the materials, handle the problems). for notes over 40 words the
+  language model then rewrites the to-do list with due days, which it did well ("call electrician", tomorrow)
 - writes data/notes/<note_id>.json. the screen and the reports read it from there, so the schema stays as it is
 - watches data/notes.db and handles every note that has no summary yet, oldest first
 - uses the model pipeline/ downloads into models/ (lfm2.5-1.2b), works offline after that
 - prints how long the language model took for each note, e.g. llm: 5210 ms
+- the records version is saved first, so the screen shows a long note's points while the model still works
 - run from the repo root: uv run python -m outputs.summarize [--once]
 """
 
@@ -18,26 +23,15 @@ from shared.db import connect
 ROOT = Path(__file__).resolve().parent.parent
 NOTES = ROOT / "data" / "notes"
 N_CTX = 8192  # room for a 30 minute note (about 4500 words). pipeline/ uses 2048 for its short notes
-MAX_TOKENS = 768  # summary, topics and to-dos of a long note fit well under this, it only stops runaway output
-SCREEN_CHARS = 18  # one line on the device screen
+MAX_TOKENS = 400  # a long note's to-dos fit well under this, it only stops runaway output
+SHORT = 40  # words. up to this the records' to-dos are all there is
+SCREEN_CHARS = 40  # upper bound only: screen/show.py cuts each point to the pixel width of its font
 DUE = ["today", "tomorrow", "this week", "next week", "none"]  # when a to-do is due, said in the note or none
+TOPIC = {"time": "work done", "material": "material", "issue": "problem"}  # record type -> mind map branch
 
-POINTS = {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 4}
 SCHEMA = {
     "type": "object",
     "properties": {
-        "summary": {"type": "string"},
-        "screen": POINTS,
-        "topics": {
-            "type": "array",
-            "maxItems": 5,
-            "items": {
-                "type": "object",
-                "properties": {"topic": {"type": "string"}, "points": POINTS},
-                "required": ["topic", "points"],
-                "additionalProperties": False,
-            },
-        },
         "todos": {
             "type": "array",
             "maxItems": 8,
@@ -49,46 +43,57 @@ SCHEMA = {
             },
         },
     },
-    "required": ["summary", "screen", "topics", "todos"],
+    "required": ["todos"],
     "additionalProperties": False,
 }
 
-SYSTEM_PROMPT = """You summarise a tradesperson's spoken work note for the office.
-- summary: one to three short sentences: what was done, what is needed, what went wrong.
-- screen: one to four very short points for a tiny screen, at most 18 characters each, like "2 box screws 6x60".
-- topics: the main topics of the note for a mind map, each with one to four short points.
-- todos: what someone still has to do, like order, call, fix or check. text starts with a verb. due is when the note
-  says it has to happen: today, tomorrow, this week, next week, or none if it gives no time. Empty if there is nothing.
+SYSTEM_PROMPT = """You list the to-dos in a tradesperson's spoken work note for the office. The records found in the note come first, they are correct.
+- todos: only things the note says someone still has to do, never things that are already done. text is short and starts with a verb. due is when the note says it has to happen: today, tomorrow, this week, next week, or none if it gives no time.
 Only use what the note says, never add anything. The note comes from speech recognition and can contain misheard words.
 Write everything in lowercase."""
 
-# made up, deliberately not a test clip, so the model learns the format and not the answers
+# made up and from another trade than the test notes, so the model learns the format and not the answers
 EXAMPLE = (
-    "finished the tiling in the bathroom at the becker job, took about four hours. we're short on grout, need two "
-    "bags, and the extractor fan doesn't work, someone should call the electrician tomorrow",
+    "records: 3 h painted the living room ceiling; 2 bucket white paint; hallway walls need a second coat\n"
+    "note: at the schulz flat today, painted the living room ceiling, took about three hours. the hallway walls "
+    "still need a second coat, I'll do that tomorrow. we need two more buckets of white paint. the customer asked "
+    "if we can do the bedroom as well, I said we'd send an offer.",
     {
-        "summary": "bathroom tiling at becker finished in about 4 hours. 2 bags of grout needed. the extractor fan is broken.",
-        "screen": ["tiling done 4 h", "2 bags grout", "fan broken"],
-        "topics": [
-            {"topic": "tiling", "points": ["bathroom finished", "about 4 hours"]},
-            {"topic": "material", "points": ["2 bags of grout"]},
-            {"topic": "problem", "points": ["extractor fan broken", "electrician needed"]},
-        ],
         "todos": [
-            {"text": "order 2 bags of grout", "due": "none"},
-            {"text": "call the electrician about the extractor fan", "due": "tomorrow"},
+            {"text": "paint the second coat in the hallway", "due": "tomorrow"},
+            {"text": "order 2 buckets of white paint", "due": "none"},
+            {"text": "send an offer for the bedroom", "due": "none"},
         ],
     },
 )
 
 
-def messages(transcript):
+# 3.5 -> "3.5", 15.0 -> "15", None -> ""
+def num(value):
+    return f"{value:g}" if isinstance(value, (int, float)) else ""
+
+
+# one record in a few words: "2 box wood screws 6x60", "3.5 h bathroom wall tiling", "kitchen outlet broken"
+def label(r):
+    if r["type"] == "material":
+        return f'{num(r["quantity"])} {r["unit"] or ""} {r["item"] or ""}'.strip()
+    if r["type"] == "time":
+        return f'{num(r["hours"])} h {r["description"] or ""}'.strip()
+    return r["description"] or "kept as a note"
+
+
+def due_in(text):  # "... replaced next week" -> "next week"
+    return next((d for d in DUE[:-1] if d in text.lower()), "none")
+
+
+def messages(transcript, records):
+    facts = "; ".join(label(r) for r in records if r["type"] != "unknown") or "none"
     note, answer = EXAMPLE
     return [
         {"role": "system", "content": SYSTEM_PROMPT},
         {"role": "user", "content": note},
         {"role": "assistant", "content": json.dumps(answer)},
-        {"role": "user", "content": transcript},
+        {"role": "user", "content": f"records: {facts}\nnote: {transcript}"},
     ]
 
 
@@ -111,10 +116,13 @@ def save(note_id, data):
     os.replace(tmp, path_for(note_id))  # atomic: the screen never reads half a file
 
 
-# notes without a summary yet, oldest first: [(note_id, transcript)]
+# notes without a summary yet, oldest first: [(note_id, transcript, records)]
 def waiting(conn):
-    rows = conn.execute("SELECT note_id, transcript FROM records GROUP BY note_id ORDER BY min(created_at), note_id")
-    return [(r["note_id"], r["transcript"]) for r in rows if not path_for(r["note_id"]).exists()]
+    rows = [dict(r) for r in conn.execute("SELECT * FROM records ORDER BY created_at, note_id, id")]
+    notes = {}
+    for r in rows:
+        notes.setdefault(r["note_id"], []).append(r)
+    return [(note_id, recs[0]["transcript"], recs) for note_id, recs in notes.items() if not path_for(note_id).exists()]
 
 
 # the model's answer, tidied: lowercase, single spaces, lengths the screen and mind map can show
@@ -122,9 +130,13 @@ def clean(answer):
     def text(s):
         return " ".join(str(s).split()).lower()
 
-    def cut(s, most):
+    def cut(s, most):  # at a word boundary: "kitchen outlet broken" -> "kitchen outlet…"
         s = text(s)
-        return s if len(s) <= most else s[: most - 1].rstrip() + "…"
+        if len(s) <= most:
+            return s
+        head = s[:most]  # one char more than fits next to the "…", so a word that ends right there stays
+        head = head.rsplit(" ", 1)[0] if " " in head else head[: most - 1]
+        return head.rstrip(",;:.- ") + "…"
 
     def todo(t):  # older summaries hold plain strings
         t = t if isinstance(t, dict) else {"text": t}
@@ -138,6 +150,21 @@ def clean(answer):
         "topics": [t for t in topics if t["topic"] and t["points"]][:5],
         "todos": [t for t in map(todo, answer.get("todos", [])) if t["text"]][:8],
     }
+
+
+# a short note's summary from its records alone: no model, nothing made up
+def from_records(transcript, records):
+    known = [r for r in records if r["type"] in TOPIC]
+    if not known:  # the pipeline couldn't read the note: show what was heard
+        return clean({"summary": transcript, "screen": [" ".join(transcript.split()[:3])]})
+    todos = [{"text": f"order {label(r)}", "due": due_in(transcript)} for r in known if r["type"] == "material"]
+    todos += [{"text": r["description"], "due": due_in(r["description"])} for r in known if r["type"] == "issue"]
+    return clean({
+        "summary": ". ".join(label(r) for r in known) + ".",
+        "screen": [label(r) for r in known],
+        "topics": [{"topic": name, "points": [label(r) for r in known if r["type"] == kind]} for kind, name in TOPIC.items()],
+        "todos": todos,
+    })
 
 
 def load_model():
@@ -154,16 +181,19 @@ def load_model():
     return Llama(model_path=model_path, n_ctx=N_CTX, n_threads=4, verbose=False)
 
 
-# one transcript in, the cleaned summary dict and how long the model took in ms out
-def summarize(model, grammar, transcript):
+# one note in, the cleaned summary dict and how long the model took in ms out (0 when no model was needed)
+def summarize(model, grammar, transcript, records):
+    base = from_records(transcript, records)
+    if len(transcript.split()) <= SHORT:
+        return base, 0
     from pipeline.extract import chat_tokens  # renders the model's chat template the way pipeline/ does
 
     words = transcript.split()
-    tokens = chat_tokens(model, messages(transcript))
+    tokens = chat_tokens(model, messages(transcript, records))
     while len(tokens) > N_CTX - MAX_TOKENS and len(words) > 50:
         # ponytail: drops the end of notes longer than ~30 min. split them into parts if that ever matters
         words = words[: int(len(words) * 0.9)]
-        tokens = chat_tokens(model, messages(" ".join(words) + " …"))
+        tokens = chat_tokens(model, messages(" ".join(words) + " …", records))
     start = time.perf_counter()
     model.reset()  # no prefix cache: the lfm2.5 state can't be rewound to a shared prefix, so read it all each time
     response = model.create_completion(
@@ -171,10 +201,10 @@ def summarize(model, grammar, transcript):
     )
     ms = round((time.perf_counter() - start) * 1000)
     try:
-        return clean(json.loads(response["choices"][0]["text"])), ms
-    except (json.JSONDecodeError, AttributeError, TypeError):
-        # only if max_tokens cut the json off: keep the note readable and don't try it again forever
-        return clean({"summary": transcript}) | {"failed": True}, ms
+        todos = clean({"todos": json.loads(response["choices"][0]["text"])["todos"]})["todos"]
+    except (json.JSONDecodeError, KeyError, AttributeError, TypeError):
+        return base | {"failed": True}, ms  # only if max_tokens cut the json off: keep the records' to-dos
+    return base | {"todos": todos or base["todos"]}, ms
 
 
 def main():
@@ -192,10 +222,13 @@ def main():
     if not args.once:
         print("waiting for notes · ctrl+c to stop")
     while True:
-        for note_id, transcript in waiting(conn):
-            data, ms = summarize(model, grammar, transcript)
+        for note_id, transcript, records in waiting(conn):
+            if len(transcript.split()) > SHORT:
+                save(note_id, from_records(transcript, records))  # screen and report have it now, to-dos follow
+            data, ms = summarize(model, grammar, transcript, records)
             save(note_id, data)
-            print(f"{note_id}: {data['summary'][:70]} (llm: {ms} ms{', cut off' if data.get('failed') else ''})")
+            how = f"llm: {ms} ms" if ms else "from its records"
+            print(f"{note_id}: {data['summary'][:70]} ({how}{', cut off' if data.get('failed') else ''})")
         if args.once:
             break
         time.sleep(2)

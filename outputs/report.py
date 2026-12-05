@@ -20,7 +20,7 @@ from urllib.parse import quote, urlencode
 from fpdf import FPDF
 from jinja2 import Environment, FileSystemLoader
 
-from outputs.summarize import clean, load as summary_of
+from outputs.summarize import clean, label, load as summary_of
 from shared.db import connect
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -74,14 +74,6 @@ def totals(rows):
         "materials": len(orders(rows)),
         "issues": sum(r["type"] == "issue" for r in rows),
     }
-
-
-def label(r):
-    if r["type"] == "material":
-        return f'{num(r["quantity"])} {r["unit"] or ""} {r["item"] or ""}'.strip()
-    if r["type"] == "time":
-        return f'{num(r["hours"])} h {r["description"] or ""}'.strip()
-    return r["description"] or "kept as a note"
 
 
 def curve(x1, y1, x2, y2):

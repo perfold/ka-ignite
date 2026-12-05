@@ -23,12 +23,24 @@ conn = shared.db.connect()
 assert summarize.waiting(conn) == [], "demo notes come with their summaries"
 with conn:
     conn.execute("INSERT INTO records (id, note_id, type, transcript, created_at) VALUES ('n-1', 'n', 'unknown', 'hi', '2000-01-01T08:00:00')")
-assert summarize.waiting(conn) == [("n", "hi")]
+assert [(note_id, transcript) for note_id, transcript, _ in summarize.waiting(conn)] == [("n", "hi")]
 
-c = summarize.clean({"summary": " Two  BOXES ", "screen": ["a very long point for the screen", " "],
+# short notes: summed up from their records, no model needed, nothing made up
+recs = [{"type": "material", "item": "wall plugs", "quantity": 10, "unit": "pcs", "hours": None, "description": None},
+        {"type": "issue", "item": None, "quantity": None, "unit": None, "hours": None,
+         "description": "kitchen outlet broken, replace next week"}]
+short, ms = summarize.summarize(None, None, "need ten wall plugs. kitchen olive broken, replays next week", recs)
+assert ms == 0 and short["screen"] == ["10 pcs wall plugs", "kitchen outlet broken, replace next week"], short
+assert short["todos"] == [{"text": "order 10 pcs wall plugs", "due": "next week"},
+                          {"text": "kitchen outlet broken, replace next week", "due": "next week"}], short["todos"]
+assert [t["topic"] for t in short["topics"]] == ["material", "problem"]
+unread = summarize.from_records("uh the thing at the yard", [{"type": "unknown"}])
+assert unread["summary"] == "uh the thing at the yard" and unread["todos"] == []
+
+c = summarize.clean({"summary": " Two  BOXES ", "screen": ["a very long point for the screen, longer than forty", " "],
                      "topics": [{"topic": "empty", "points": []}, "junk"],
                      "todos": ["Call Bob", {"text": "fix it", "due": "someday"}, {"text": "ring", "due": "tomorrow"}]})
-assert c == {"summary": "two boxes", "screen": ["a very long point…"], "topics": [],
+assert c == {"summary": "two boxes", "screen": ["a very long point for the screen…"], "topics": [],
              "todos": [{"text": "call bob", "due": "none"}, {"text": "fix it", "due": "none"},
                        {"text": "ring", "due": "tomorrow"}]}, c
 
