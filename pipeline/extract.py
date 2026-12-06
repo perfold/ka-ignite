@@ -213,7 +213,7 @@ def extract(model: Llama, prefix: LlamaState, transcript: str) -> tuple[list[dic
         prompt=tokens,
         grammar=grammar_for(record_type),  # only schema-valid json can come out
         temperature=0,  # same note, same answer, so benchmarks are repeatable
-        max_tokens=256,  # a few records are well under this, it only stops runaway output
+        max_tokens=512,  # a few records are well under this, it only stops runaway output
         stop=["<|im_end|>"],  # end of the model's turn
     )
     ms = round((time.perf_counter() - start) * 1000)
