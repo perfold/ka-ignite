@@ -13,6 +13,7 @@
 """
 
 import json
+import math
 import os
 import queue
 import sys
@@ -46,6 +47,7 @@ FONTS = {  # first file that exists wins: macos while developing, raspberry pi o
 COLOR = {"material": "#2f9e44", "time": "#e8a317", "issue": "#e03131", "unknown": "#868e96"}
 LABEL = {"material": "material", "time": "time", "issue": "problem", "unknown": "not sure"}
 GREY, BAR = "#9a9a9a", "#262626"
+PILLS = [(0.9, 0.37, 0.0), (1.3, 0.53, 2.1), (1.1, 0.29, 4.2), (0.7, 0.61, 1.0)]  # per pill: hz, slow hz, phase
 
 
 @lru_cache
@@ -141,14 +143,48 @@ def summary_screen(s):
     return img
 
 
-def state_screen(state, seconds):
+@lru_cache
+def glow():  # yellow at the top to orange at the bottom: taller pills reach into the yellow
+    g = Image.new("RGB", (W, H))
+    for y in range(H):
+        f = min(1, max(0, (y - 14) / 70))
+        g.paste((round(252 - 12 * f), round(226 - 76 * f), round(80 - 40 * f)), (0, y, W, y + 1))
+    return g
+
+
+# 4 capsules that stretch and shrink on their own, like a voice visualiser. not the real mic level:
+# the audio is in pipeline/, so this only shows that it is listening. seconds drives it, so frames repeat
+def recording_screen(seconds):
     img, d = canvas()
-    rec = state == "recording"
-    d.ellipse((W // 2 - 14, 18, W // 2 + 14, 46), fill=COLOR["issue"] if rec else COLOR["time"])
-    d.text((W // 2, 56), "recording" if rec else "working…", font=font(18, True), fill="white", anchor="ma")
-    if rec:
-        d.text((W // 2, 80), f"{int(seconds) // 60}:{int(seconds) % 60:02d}", font=font(14), fill=GREY, anchor="ma")
-    bar(d, "press talk to stop" if rec else "one moment")
+    k = 4  # drawn 4x bigger and scaled down, so the round ends are smooth
+    mask = Image.new("L", (W * k, H * k))
+    m = ImageDraw.Draw(mask)
+    w, gap, cy = 24, 4, 47
+    x = (W - 4 * w - 3 * gap) / 2
+    for hz, slow, phase in PILLS:
+        fast = 0.5 + 0.5 * math.sin(2 * math.pi * hz * seconds + phase)
+        drift = 0.5 + 0.5 * math.sin(2 * math.pi * slow * seconds + phase * 1.7)
+        h = w + 42 * fast * (0.35 + 0.65 * drift)
+        m.rounded_rectangle((x * k, (cy - h / 2) * k, (x + w) * k, (cy + h / 2) * k), radius=w * k // 2, fill=255)
+        x += w + gap
+    img.paste(glow(), mask=mask.resize((W, H), Image.BOX))
+    t = f"{int(seconds) // 60:02d}:{int(seconds) % 60:02d}"
+    f = font(14, True)
+    pw = d.textlength(t, font=f) + 28
+    d.rounded_rectangle((W / 2 - pw / 2, 84, W / 2 + pw / 2, 104), radius=10, fill=BAR)
+    d.ellipse((W / 2 - pw / 2 + 9, 91, W / 2 - pw / 2 + 15, 97), fill=COLOR["issue"])
+    d.text((W / 2 + 7, 94), t, font=f, fill="white", anchor="mm")
+    bar(d, "press talk to stop")
+    return img
+
+
+def state_screen(state, seconds):
+    if state == "recording":
+        return recording_screen(seconds)
+    img, d = canvas()
+    d.ellipse((W // 2 - 14, 18, W // 2 + 14, 46), fill=COLOR["time"])
+    d.text((W // 2, 56), "working…", font=font(18, True), fill="white", anchor="ma")
+    bar(d, "one moment")
     return img
 
 
@@ -159,12 +195,20 @@ def saved_screen():
     return img
 
 
+# the state word and when this screen first saw it. counted on the monotonic clock, not the file's time:
+# the pi boots with an old clock and jumps hours when it syncs, which made the timer show 266:54
+_seen = ["ready", 0.0]
+
+
 def read_state():
     try:
-        word, since = STATE.read_text().strip(), STATE.stat().st_mtime
+        word = STATE.read_text().strip()
     except FileNotFoundError:
-        return "ready", 0.0
-    return (word if word in ("recording", "working") else "ready"), since
+        word = "ready"
+    word = word if word in ("recording", "working") else "ready"
+    if word != _seen[0]:
+        _seen[:] = [word, time.monotonic()]
+    return word, _seen[1]
 
 
 def pending(conn):
@@ -203,7 +247,7 @@ def frame(conn, saved_until=0.0):
         return saved_screen(), None
     state, since = read_state()
     if state != "ready":
-        return state_screen(state, time.time() - since), None
+        return state_screen(state, time.monotonic() - since), None
     waiting = pending(conn)
     if waiting:
         return record_screen(waiting[0], len(waiting)), waiting[0]["id"]
@@ -248,7 +292,7 @@ def run(pi):
     keys = queue.Queue()
     show, _btn = pi_setup(keys) if pi else mac_setup(keys)
     conn = connect()
-    saved_until, last = 0.0, None
+    saved_until, last, mirrored, mirrored_at = 0.0, None, None, 0.0
     while True:
         img, ok_target = frame(conn, saved_until)
         try:
@@ -260,10 +304,12 @@ def run(pi):
             pass
         if img.tobytes() != last:
             last = img.tobytes()
-            save_mirror(img)
             if show:
                 show(img)
-        time.sleep(0.1)
+        if last != mirrored and time.time() - mirrored_at >= 1:  # the laptop needs a picture a second, not 15
+            save_mirror(img)
+            mirrored, mirrored_at = last, time.time()
+        time.sleep(0.06)  # about 15 frames a second while the recording pills move
 
 
 # every screen once in data/screen-shots.png, to check the layout without a database

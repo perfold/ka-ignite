@@ -6,6 +6,7 @@
 
 import os
 import tempfile
+import time
 from pathlib import Path
 
 import shared.db
@@ -28,6 +29,11 @@ def main():
 
     show.STATE.write_text("recording\n")
     assert show.frame(conn)[1] is None, "ok must do nothing while recording"
+    a, b = show.recording_screen(3.0), show.recording_screen(3.4)
+    assert a.tobytes() != b.tobytes(), "the recording pills must move"
+    assert a.crop((0, 82, show.W, 84)).getextrema() == ((0, 0),) * 3, "pills must stay above the timer"
+    os.utime(show.STATE, (time.time() - 4 * 3600,) * 2)  # file stamped before the pi's clock synced
+    assert time.monotonic() - show.read_state()[1] < 5, "the timer must count from when the screen saw recording"
     show.STATE.write_text("ready")
 
     assert show.confirm(conn, "n1-1") and not show.confirm(conn, "n1-1"), "confirm twice must fail the second time"
