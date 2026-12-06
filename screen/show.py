@@ -1,18 +1,25 @@
 """
-- the screen on the device (joy-it rb-tft1.8, st7735r, 160x128 landscape) and the white ok button
+- the screen on the device (joy-it rb-tft1.8, st7735r, 160x128 landscape) and the ok and talk buttons
 - shows what the device is doing (ready, recording, working) and each pending record, oldest first
-- ok confirms the record on the screen: its status becomes confirmed. that is the only write screen/ makes
-- the state comes from data/state, one word: ready, recording or working. who writes it isn't decided yet
+- ok confirms the record on the screen (confirmed), talk discards it (rejected, the row is kept).
+  those are the only writes screen/ makes to the database
+- talk with no record on the screen records a note from the earbuds (pipeline/record.py): one beep and the
+  recording screen. talk again stops it: two beeps, then working while pipeline/worker.py handles it.
+  a slip under half a second is dropped, and a recording stops by itself after 2 minutes
+- the state comes from data/state, one word: ready, recording, working or missed (no speech heard or the note
+  failed: "didn't catch that" for a few seconds, then as ready). who writes it isn't decided yet
   (proposal: device/ writes recording, pipeline/ writes working and then ready). no file means ready.
   try it: echo recording > data/state
 - after a note, the ready screen shows its summary points for a minute (data/notes/<note_id>.json, written by
   outputs/summarize.py a few seconds after the records). no summary yet: the day's totals as before
 - each screen animates once when it appears: text writes itself matrix-style, numbers count up, dots bounce
   while working, the saved tick draws itself. then it stands still
+- data/earbuds holds the earbuds' bluetooth address. while they aren't connected, the bar on the ready screen says
+  connect earbuds (checked every few seconds with bluetoothctl). no file: no check, the bar is as before
 - also saves data/screen.png (twice the size) so the laptop view can mirror the screen
-- hold ok for 2 s: writes the day's report and sends it to the laptop over bluetooth (outputs/send.py),
-  the screen shows sending, then sent or why not. a short press still confirms (on release)
-- mac: enter = ok, s + enter = send. pi: add --pi (spi must be on, see docs/build/README.md step 4)
+- hold both buttons for 2 s: writes the day's report and sends it to the laptop over bluetooth (outputs/send.py),
+  the screen shows sending, then sent or why not. a short press on either still does its own job (on release)
+- mac: enter = ok, d + enter = talk (discard), s + enter = send. pi: add --pi (spi must be on, see docs/build/README.md step 4)
 - run from the repo root: uv run python -m screen.show [--pi | --shots]
 """
 
@@ -31,6 +38,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
+from pipeline import record
 from shared.db import connect
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -38,15 +46,23 @@ DATA = ROOT / "data"
 STATE = DATA / "state"
 MIRROR = DATA / "screen.png"
 NOTES = DATA / "notes"  # one summary per note, from outputs/summarize.py
+EARBUDS = DATA / "earbuds"  # the earbuds' address, e.g. 24:B2:31:F3:32:1E, like data/laptop for outputs/send.py
 
 W, H = 160, 128
 OK_PIN = 5                 # gpio 5 = physical pin 29, other leg to gnd (pin 30)
+TALK_PIN = 6               # gpio 6 = physical pin 31, other leg to gnd (pin 39). only one program can hold it
+OK_NAME, TALK_NAME = "black", "white"  # the buttons by their cap colour, the only names the worker sees
+BUZZER_PIN = 13            # gpio 13 = physical pin 33, - to gnd (pin 34). passive, so it needs a tone
 ROTATION, BGR = 90, False  # calibration knobs: ROTATION = 270 if upside down, BGR = True if red and blue swap
 X_OFF, Y_OFF = 0, 0        # set 1 or 2 if a stripe of noise shows at one edge
 SAVED_FOR = 1.2            # seconds the "saved" tick stays up
-HOLD_S = 2                 # hold ok this long to send the report
+HOLD_S = 2                 # hold both buttons this long to send the report
 SENT_FOR = 4               # seconds "sent" or "not sent" stays up
 SUMMARY_FOR = 60           # seconds the last note's summary stays on the ready screen
+MISSED_FOR = 4             # seconds "didn't catch that" stays up
+EARBUDS_EVERY = 5          # seconds between earbud checks
+MIN_RECORD_S = 0.8         # talk presses this soon after recording starts are the start press bouncing
+MAX_RECORD_S = 120         # a forgotten recording stops by itself
 
 FONTS = {  # first file that exists wins: macos while developing, raspberry pi os on the device
     False: ["/System/Library/Fonts/Supplemental/Arial.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"],
@@ -82,9 +98,45 @@ def canvas():
     return img, ImageDraw.Draw(img)
 
 
-def bar(d, text):
-    d.rectangle((0, H - 18, W, H), fill=BAR)
+def bar(d, text, fill=BAR):
+    d.rectangle((0, H - 18, W, H), fill=fill)
     d.text((W // 2, H - 15), text, font=font(11), fill="white", anchor="ma")
+
+
+# whether the earbuds are connected: True, False, or None when unknown (no data/earbuds, or no bluetoothctl here)
+_earbuds = [None]
+
+
+def earbuds_connected():
+    try:
+        address = EARBUDS.read_text().strip()
+    except FileNotFoundError:
+        return None
+    if not address:
+        return None
+    try:
+        out = subprocess.run(["bluetoothctl", "info", address], capture_output=True, text=True, timeout=5).stdout
+    except (FileNotFoundError, subprocess.TimeoutExpired):  # no bluetooth tools on this computer, or it hung
+        return None
+    return "Connected: yes" in out
+
+
+# checks in the background, so a slow bluetoothctl never stalls the animations
+def watch_earbuds():
+    def work():
+        while True:
+            _earbuds[0] = earbuds_connected()
+            time.sleep(EARBUDS_EVERY)
+
+    threading.Thread(target=work, daemon=True).start()
+
+
+# the ready screens' bar: what talk does, or a red warning when talk would record nothing
+def talk_bar(d):
+    if _earbuds[0] is False:
+        bar(d, "connect earbuds", COLOR["issue"])
+    else:
+        bar(d, f"press {TALK_NAME} to record")
 
 
 # text that writes itself, matrix-style: letters flicker green, then lock in, left to right.
@@ -145,14 +197,16 @@ def record_screen(r, left, t=None):
     if unit is not None:
         d.text((4, 62), f"{num(count(value, t))} {unit}", font=font(24, True), fill=c)
     d.text((4, 93), r["job"] or "", font=font(12), fill=GREY)
-    bar(d, "ok = keep as note" if kind == "unknown" else "ok = save")
+    bar(d, f"{OK_NAME} {'keep' if kind == 'unknown' else 'save'} · {TALK_NAME} discard")
     return img
 
 
 def ready_screen(done):
     img, d = canvas()
-    d.text((4, 3), "takt", font=font(16, True), fill="#8ce99a")
-    d.text((W - 4, 4), datetime.now().strftime("%H:%M"), font=font(13), fill="white", anchor="ra")
+    now = datetime.now()
+    date_text = f"{now.day} {now.strftime('%b').lower()}"  # "6 dec": the full month doesn't fit next to the clock
+    d.text((4, 3), date_text, font=font(16, True), fill="#8ce99a")
+    d.text((W - 4, 4), now.strftime("%H:%M"), font=font(13), fill="white", anchor="ra")
     d.text((4, 27), "today", font=font(12), fill=GREY)
     hours = sum(r["hours"] or 0 for r in done if r["type"] == "time")
     lines = [(f"{num(hours)} h logged", "time"),
@@ -160,7 +214,7 @@ def ready_screen(done):
              (plural(sum(r["type"] == "issue" for r in done), "problem"), "issue")]
     for i, (text, kind) in enumerate(lines):
         d.text((4, 43 + i * 20), text, font=font(15, True), fill=COLOR[kind])
-    bar(d, "press talk to record")
+    talk_bar(d)
     return img
 
 
@@ -175,7 +229,7 @@ def summary_screen(s, t=None):
             d.rectangle((4, y + 6, 8, y + 10), fill=MATRIX)
         line = wrap(d, point, font(14, True), lines=1, width=W - 17)[0]
         start += decode(d, (13, y), line, font(14, True), "white", None if t is None else t - start)
-    bar(d, "press talk to record")
+    talk_bar(d)
     return img
 
 
@@ -210,7 +264,7 @@ def recording_screen(seconds):
     d.rounded_rectangle((W / 2 - pw / 2, 84, W / 2 + pw / 2, 104), radius=10, fill=BAR)
     d.ellipse((W / 2 - pw / 2 + 9, 91, W / 2 - pw / 2 + 15, 97), fill=COLOR["issue"])
     d.text((W / 2 + 7, 94), t, font=f, fill="white", anchor="mm")
-    bar(d, "press talk to stop")
+    bar(d, f"press {TALK_NAME} to stop")
     return img
 
 
@@ -253,12 +307,35 @@ def saved_screen(t=None, text="saved"):
     return img
 
 
+# the cross draws itself in 0.35 s, one stroke after the other, where the saved tick would be
+def discarded_screen(t=None):
+    img, d = canvas()
+    done = 1 if t is None else 1 - (1 - min(1, t / 0.35)) ** 2
+    for i, (a, b) in enumerate((((64, 30), (96, 62)), ((96, 30), (64, 62)))):
+        f = max(0, min(1, done * 2 - i))  # first stroke in the first half, second in the second
+        if f > 0:
+            d.line((a, (a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f)), fill=COLOR["issue"], width=7)
+    d.text((W // 2, 80), "discarded", font=font(18, True), fill="white", anchor="ma")
+    return img
+
+
+# the worker heard no speech or the note failed. t = seconds since it showed, None = done
+def missed_screen(t=None):
+    img, d = canvas()
+    d.text((W // 2, 8), "?", font=font(40, True), fill=COLOR["unknown"], anchor="ma")
+    text, f = "didn't catch that", font(16, True)  # 18 is too wide for the screen
+    decode(d, ((W - d.textlength(text, font=f)) / 2, 60), text, f, "white", t)
+    d.text((W // 2, 84), "nothing saved", font=font(13), fill=GREY, anchor="ma")
+    bar(d, f"press {TALK_NAME} to try again")
+    return img
+
+
 def not_sent_screen(reason):
     img, d = canvas()
     d.text((W // 2, 30), "not sent", font=font(18, True), fill=COLOR["issue"], anchor="ma")
     for i, line in enumerate(wrap(d, reason, font(13))):
         d.text((W // 2, 60 + i * 17), line, font=font(13), fill="white", anchor="ma")
-    bar(d, "hold ok to try again")
+    bar(d, "hold both to try again")
     return img
 
 
@@ -295,6 +372,51 @@ def send_screen():
     return None
 
 
+# the recording talk controls: [phase, pw-record process, file, since (monotonic)]. phase: None, connecting, recording
+_rec = [None, None, None, 0.0]
+_stopped = [0.0]  # when the last recording stopped (monotonic): a bounce of that press mustn't start the next one
+_beep = [lambda times, long=False: None]  # pi_setup puts the buzzer here: beep(1) start, beep(2) stop, long = error
+
+
+# talk with no record on the screen: start a recording, or stop the one that's running
+def toggle_recording():
+    phase, _proc, _path, since = _rec
+    if phase == "recording":
+        if time.monotonic() - since >= MIN_RECORD_S:
+            stop_recording()
+    elif phase is None and _send[0] != "sending" and time.monotonic() - _stopped[0] >= MIN_RECORD_S:
+        _rec[:] = ["connecting", None, None, time.monotonic()]
+        threading.Thread(target=begin_recording, daemon=True).start()
+
+
+# connects the earbuds if they dropped (a few seconds at most), then records. its own thread, so the screen moves
+def begin_recording():
+    address = record.earbuds_address()
+    try:
+        if address and not record.connect(address):
+            raise RuntimeError(f"earbuds at {address} didn't connect")
+        proc, path = record.start(address)
+    except (OSError, RuntimeError) as error:  # earbuds in the case, or no pw-record on this computer
+        print(f"record: {error}")
+        _rec[:] = [None, None, None, 0.0]
+        if address:
+            _earbuds[0] = False  # the red bar now, not at the next check
+        _beep[0](1, long=True)
+        return
+    record.write_state("recording")  # the screen shows the recording screen from this word
+    _rec[:] = ["recording", proc, path, time.monotonic()]
+    _beep[0](1)
+
+
+def stop_recording():
+    _phase, proc, path, _since = _rec
+    _rec[:] = [None, None, None, 0.0]
+    _stopped[0] = time.monotonic()
+    done = record.stop(proc, path)
+    _beep[0](2)
+    record.write_state("working" if done else "missed")  # pipeline/worker.py takes it from here
+
+
 # the state word and when this screen first saw it. counted on the monotonic clock, not the file's time:
 # the pi boots with an old clock and jumps hours when it syncs, which made the timer show 266:54
 _seen = ["ready", 0.0]
@@ -305,7 +427,7 @@ def read_state():
         word = STATE.read_text().strip()
     except FileNotFoundError:
         word = "ready"
-    word = word if word in ("recording", "working") else "ready"
+    word = word if word in ("recording", "working", "missed") else "ready"
     if word != _seen[0]:
         _seen[:] = [word, time.monotonic()]
     return word, _seen[1]
@@ -332,7 +454,8 @@ def confirmed_today(conn):
 
 # the newest note's screen points and since when they exist, or None while it has no summary
 def last_summary(conn):
-    row = conn.execute("SELECT note_id, created_at FROM records ORDER BY note_id DESC LIMIT 1").fetchone()
+    row = conn.execute("SELECT note_id, created_at FROM records WHERE status != 'rejected' "  # a discarded note isn't shown
+                       "ORDER BY note_id DESC LIMIT 1").fetchone()
     if not row:
         return None
     path = NOTES / f'{row["note_id"]}.json'
@@ -351,14 +474,26 @@ def confirm(conn, record_id):
                             (record_id,)).rowcount == 1
 
 
-# what to show now, and which record ok would confirm (None if ok does nothing)
-def frame(conn, saved_until=0.0):
+# the other write: pending -> rejected. the row stays, so nothing is lost. false if it was handled already
+def reject(conn, record_id):
+    with conn:
+        return conn.execute("UPDATE records SET status = 'rejected' WHERE id = ? AND status = 'pending'",
+                            (record_id,)).rowcount == 1
+
+
+# what to show now, and which record ok would confirm or talk discard (None if they do nothing)
+def frame(conn, saved_until=0.0, discarded=False):
     if time.time() < saved_until:
-        return saved_screen(age(("saved", saved_until))), None
+        t = age(("saved", saved_until))
+        return (discarded_screen(t) if discarded else saved_screen(t)), None
+    if _rec[0] == "connecting":
+        return working_screen(time.monotonic() - _rec[3], "connecting…", "earbuds"), None
     state, since = read_state()
-    if state != "ready":
+    if state in ("recording", "working"):
         age(state)  # so the screen after it plays its animation again
         return state_screen(state, time.monotonic() - since), None
+    if state == "missed" and time.monotonic() - since < MISSED_FOR:  # after that the word stays, the screen moves on
+        return missed_screen(age(("missed", since))), None
     sending = send_screen()
     if sending:
         return sending, None
@@ -366,7 +501,8 @@ def frame(conn, saved_until=0.0):
     if waiting:
         return record_screen(waiting[0], len(waiting), age(waiting[0]["id"])), waiting[0]["id"]
     s = last_summary(conn)
-    if s and time.time() - max(s["since"], saved_until - SAVED_FOR) < SUMMARY_FOR:  # from summary or last ok
+    last_ok = 0.0 if discarded else saved_until - SAVED_FOR  # a discard doesn't bring an older summary back
+    if s and time.time() - max(s["since"], last_ok) < SUMMARY_FOR:  # from summary or last ok
         return summary_screen(s, age(("summary", s["since"]))), None
     age("ready")
     return ready_screen(confirmed_today(conn)), None
@@ -379,54 +515,99 @@ def save_mirror(img):
     os.replace(tmp, MIRROR)  # atomic: the laptop view never reads half a file
 
 
+# a short press on either button does its own job when let go. both held for HOLD_S sends the report.
+# a press that was part of both does nothing on its own, so a sync that's let go too soon can't save or discard
+def setup_buttons(keys):
+    from gpiozero import Button
+
+    ok_btn = Button(OK_PIN, hold_time=HOLD_S, bounce_time=0.03)
+    talk_btn = Button(TALK_PIN, hold_time=HOLD_S, bounce_time=0.03)
+    chord = [False, False]  # [both were down together, report sent already]
+
+    def pressed():
+        if ok_btn.is_pressed and talk_btn.is_pressed:
+            chord[0] = True
+
+    def held():  # each button's own hold timer: whichever runs out while both are down sends
+        if chord[0] and not chord[1] and ok_btn.is_pressed and talk_btn.is_pressed:
+            chord[1] = True
+            keys.put("send")
+
+    def released(key):
+        def handler():
+            if not chord[0]:
+                keys.put(key)
+            elif not (ok_btn.is_pressed or talk_btn.is_pressed):
+                chord[:] = [False, False]  # both up again: the next press starts fresh
+        return handler
+
+    for b, key in ((ok_btn, "ok"), (talk_btn, "talk")):
+        b.when_pressed, b.when_held, b.when_released = pressed, held, released(key)
+    return ok_btn, talk_btn
+
+
 def pi_setup(keys):
     import board
     import digitalio
     from adafruit_rgb_display import st7735
-    from gpiozero import Button
+    from gpiozero import TonalBuzzer
+    from gpiozero.tones import Tone
 
     disp = st7735.ST7735R(board.SPI(), cs=digitalio.DigitalInOut(board.CE0), dc=digitalio.DigitalInOut(board.D25),
                           rst=digitalio.DigitalInOut(board.D24), baudrate=24_000_000, rotation=ROTATION, bgr=BGR,
                           x_offset=X_OFF, y_offset=Y_OFF)
-    btn = Button(OK_PIN, hold_time=HOLD_S)
-    held = [False]
+    btn, talk = setup_buttons(keys)
+    buzzer = TonalBuzzer(BUZZER_PIN)
 
-    def on_held():
-        held[0] = True
-        keys.put("send")
+    def beep(times, long=False):
+        def work():  # its own thread, so the screen keeps moving while it beeps
+            for _ in range(times):
+                buzzer.play(Tone("A4" if long else "A5"))  # an error is lower and longer
+                time.sleep(0.5 if long else 0.12)
+                buzzer.stop()
+                time.sleep(0.1)
 
-    def on_released():  # a short press is ok, a long one was send
-        if not held[0]:
-            keys.put("ok")
-        held[0] = False
+        threading.Thread(target=work, daemon=True).start()
 
-    btn.when_held, btn.when_released = on_held, on_released
-    return disp.image, btn  # keep btn referenced, else gpiozero lets the pin go
+    _beep[0] = beep
+    return disp.image, (btn, talk, buzzer)  # keep them referenced, else gpiozero lets the pins go
 
 
 def mac_setup(keys):
     def read():
         for line in sys.stdin:
-            keys.put("send" if line.strip() == "s" else "ok")
+            keys.put({"s": "send", "d": "talk"}.get(line.strip(), "ok"))
 
     threading.Thread(target=read, daemon=True).start()
-    print(f"screen: {MIRROR.relative_to(ROOT)} · enter = ok · s + enter = send · ctrl+c to stop")
+    _beep[0] = lambda times, long=False: print("beep " * times + ("(long)" if long else ""))  # no buzzer here
+    print(f"screen: {MIRROR.relative_to(ROOT)} · enter = ok · d + enter = talk (discard or record) · s + enter = send · ctrl+c to stop")
     return None, None
 
 
 def run(pi):
     keys = queue.Queue()
     show, _btn = pi_setup(keys) if pi else mac_setup(keys)
+    watch_earbuds()
     conn = connect()
-    saved_until, last, mirrored, mirrored_at = 0.0, None, None, 0.0
+    if read_state()[0] == "recording":
+        record.write_state("ready")  # left over from a screen that stopped mid-recording
+    saved_until, discarded, last, mirrored, mirrored_at = 0.0, False, None, None, 0.0
     while True:
-        img, ok_target = frame(conn, saved_until)
+        if _rec[0] == "recording" and (time.monotonic() - _rec[3] > MAX_RECORD_S or _rec[1].poll() is not None):
+            stop_recording()  # forgotten, or pw-record ended by itself because the earbuds went away
+        img, ok_target = frame(conn, saved_until, discarded)
         try:
-            if keys.get_nowait() == "send":
+            key = keys.get_nowait()
+            if key == "send" and _rec[0] is None:  # one bluetooth job at a time: not while the earbuds record
                 send_report()
-            elif ok_target and confirm(conn, ok_target):
-                saved_until = time.time() + SAVED_FOR
+            elif key == "ok" and ok_target and confirm(conn, ok_target):
+                saved_until, discarded = time.time() + SAVED_FOR, False
                 continue
+            elif key == "talk" and ok_target and reject(conn, ok_target):
+                saved_until, discarded = time.time() + SAVED_FOR, True
+                continue
+            elif key == "talk" and not ok_target and time.time() >= saved_until:  # on the tick or cross: a bounce
+                toggle_recording()
         except queue.Empty:
             pass
         if img.tobytes() != last:
@@ -449,9 +630,12 @@ def shots():
              dict(base, type="issue", description="drain under the sink leaks, needs a plumber"),
              dict(base, type="unknown", job=None, transcript="uh the thing at the back, we'll see tomorrow")]
     imgs = [ready_screen(fakes[:3]), state_screen("recording", 7), state_screen("working", 0),
-            *[record_screen(r, 3 - i) for i, r in enumerate(fakes)], saved_screen(),
+            *[record_screen(r, 3 - i) for i, r in enumerate(fakes)], saved_screen(), discarded_screen(), missed_screen(),
             working_screen(0, "sending…", "report to the laptop"), not_sent_screen("laptop not found"),
             summary_screen({"time": now[11:16], "points": ["walk 1 h", "water damage", "grey tiles", "3 bags tile adhesive"]})]
+    _earbuds[0] = False
+    imgs.append(ready_screen(fakes[:3]))  # as it looks while the earbuds aren't connected
+    _earbuds[0] = None
     cols, s, gap = 4, 2, 12
     sheet = Image.new("RGB", (gap + cols * (W * s + gap), gap + -(-len(imgs) // cols) * (H * s + gap)), "#5c5c5c")
     for i, im in enumerate(imgs):
