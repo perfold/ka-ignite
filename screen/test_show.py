@@ -36,6 +36,17 @@ def main():
     assert time.monotonic() - show.read_state()[1] < 5, "the timer must count from when the screen saw recording"
     show.STATE.write_text("ready")
 
+    # every animation moves at first and ends on the still screen
+    r = dict(id="x", type="material", item="wood screws 6x60", quantity=2, unit="box", job=None,
+             created_at="2026-12-05T10:00:00")
+    s = {"time": "10:00", "points": ["2 box screws", "walk 1 h"]}
+    for still, at in ((show.record_screen(r, 1), lambda t: show.record_screen(r, 1, t)),
+                      (show.summary_screen(s), lambda t: show.summary_screen(s, t)),
+                      (show.saved_screen(), show.saved_screen)):
+        assert at(0.1).tobytes() != still.tobytes() and at(5).tobytes() == still.tobytes()
+    assert show.count(2, 0.1) < 2 == show.count(2, 5) and show.count(3.5, 5) == 3.5
+    assert show.working_screen(1.0).tobytes() != show.working_screen(1.2).tobytes(), "the working dots must hop"
+
     assert show.confirm(conn, "n1-1") and not show.confirm(conn, "n1-1"), "confirm twice must fail the second time"
     assert show.frame(conn)[1] == "n1-2"
     assert show.frame(conn, saved_until=9e12)[1] is None, "ok must do nothing on the saved tick"
@@ -48,6 +59,8 @@ def main():
     assert show.confirm(conn, "n1-2") and show.confirm(conn, "n2-1")
     s = show.last_summary(conn)
     assert s["points"] == ["2 box screws"] and s["time"] == "11:00", s
+    assert show.frame(conn)[0].tobytes() != show.summary_screen(s).tobytes(), "a new summary writes itself first"
+    show._shown[1] -= 10  # as if it had been up for 10 s
     assert show.frame(conn)[0].tobytes() == show.summary_screen(s).tobytes(), "a new summary shows on the ready screen"
     os.utime(show.NOTES / "n2.json", (0, 0))
     assert show.frame(conn)[0].tobytes() != show.summary_screen(s).tobytes(), "after a minute: the day's totals again"

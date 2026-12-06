@@ -7,6 +7,8 @@
   try it: echo recording > data/state
 - after a note, the ready screen shows its summary points for a minute (data/notes/<note_id>.json, written by
   outputs/summarize.py a few seconds after the records). no summary yet: the day's totals as before
+- each screen animates once when it appears: text writes itself matrix-style, numbers count up, dots bounce
+  while working, the saved tick draws itself. then it stands still
 - also saves data/screen.png (twice the size) so the laptop view can mirror the screen
 - mac: enter = ok. pi: add --pi (spi must be on, see docs/build/README.md step 4)
 - run from the repo root: uv run python -m screen.show [--pi | --shots]
@@ -16,6 +18,7 @@ import json
 import math
 import os
 import queue
+import random
 import sys
 import threading
 import time
@@ -46,7 +49,9 @@ FONTS = {  # first file that exists wins: macos while developing, raspberry pi o
 }
 COLOR = {"material": "#2f9e44", "time": "#e8a317", "issue": "#e03131", "unknown": "#868e96"}
 LABEL = {"material": "material", "time": "time", "issue": "problem", "unknown": "not sure"}
-GREY, BAR = "#9a9a9a", "#262626"
+GREY, BAR, MATRIX = "#9a9a9a", "#262626", "#8ce99a"
+GLYPHS = "abcdefghjkmnpqrstuvwxyz0123456789#$%&*+=<>?"
+CHAR_S, FLICKER_S, COUNT_S = 0.02, 0.12, 0.6  # seconds per letter, flicker before a letter locks, count-up
 PILLS = [(0.9, 0.37, 0.0), (1.3, 0.53, 2.1), (1.1, 0.29, 4.2), (0.7, 0.61, 1.0)]  # per pill: hz, slow hz, phase
 
 
@@ -77,6 +82,29 @@ def bar(d, text):
     d.text((W // 2, H - 15), text, font=font(11), fill="white", anchor="ma")
 
 
+# text that writes itself, matrix-style: letters flicker green, then lock in, left to right.
+# t = seconds since this line started (before 0: nothing yet), None = done. returns how long the line takes
+def decode(d, xy, text, f, fill, t=None):
+    if t is None:
+        d.text(xy, text, font=f, fill=fill)
+        return len(text) * CHAR_S
+    n = max(0, min(len(text), int(t / CHAR_S)))                 # locked letters
+    m = max(n, min(len(text), int((t + FLICKER_S) / CHAR_S)))   # letters still flickering
+    rnd = random.Random(f"{text}{int(t * 30)}")  # new noise 30 times a second, its own per line
+    d.text(xy, text[:n], font=f, fill=fill)
+    noise = "".join(c if c == " " else rnd.choice(GLYPHS) for c in text[n:m])
+    d.text((xy[0] + d.textlength(text[:n], font=f), xy[1]), noise, font=f, fill=MATRIX)
+    return len(text) * CHAR_S
+
+
+# a number counting up from 0, fast first and slow at the end. whole numbers stay whole
+def count(value, t=None):
+    if t is None or not isinstance(value, (int, float)):
+        return value
+    v = value * (1 - (1 - min(1, t / COUNT_S)) ** 3)
+    return round(v) if float(value).is_integer() else round(v, 1)
+
+
 # break text into lines that fit the screen, "…" if it needs more than `lines`
 def wrap(d, text, f, lines=2, width=W - 8):
     out = [""]
@@ -92,7 +120,7 @@ def wrap(d, text, f, lines=2, width=W - 8):
     return out
 
 
-def record_screen(r, left):
+def record_screen(r, left, t=None):
     img, d = canvas()
     kind = r["type"] if r["type"] in COLOR else "unknown"
     c = COLOR[kind]
@@ -101,16 +129,16 @@ def record_screen(r, left):
     corner = f"{left} left" if left > 1 else r["created_at"][11:16]
     d.text((W - 4, 2), corner, font=font(13), fill="white", anchor="ra")
     if kind == "material":
-        main, big = r["item"], f'{num(r["quantity"])} {r["unit"] or ""}'
+        main, value, unit = r["item"], r["quantity"], r["unit"] or ""
     elif kind == "time":
-        main, big = r["description"], f'{num(r["hours"])} h'
-    elif kind == "issue":
-        main, big = r["description"], ""
+        main, value, unit = r["description"], r["hours"], "h"
     else:
-        main, big = r["transcript"], ""
-    for i, line in enumerate(wrap(d, main, font(15, True), lines=3 if not big else 2)):
-        d.text((4, 23 + i * 18), line, font=font(15, True), fill="white")
-    d.text((4, 62), big, font=font(24, True), fill=c)
+        main, value, unit = r["description"] if kind == "issue" else r["transcript"], None, None
+    start = 0.0
+    for i, line in enumerate(wrap(d, main, font(15, True), lines=3 if unit is None else 2)):
+        start += decode(d, (4, 23 + i * 18), line, font(15, True), "white", None if t is None else t - start)
+    if unit is not None:
+        d.text((4, 62), f"{num(count(value, t))} {unit}", font=font(24, True), fill=c)
     d.text((4, 93), r["job"] or "", font=font(12), fill=GREY)
     bar(d, "ok = keep as note" if kind == "unknown" else "ok = save")
     return img
@@ -131,14 +159,17 @@ def ready_screen(done):
     return img
 
 
-def summary_screen(s):
+def summary_screen(s, t=None):
     img, d = canvas()
     d.text((4, 3), "last note", font=font(13, True), fill="#8ce99a")
     d.text((W - 4, 4), s["time"], font=font(13), fill=GREY, anchor="ra")
-    for i, point in enumerate(s["points"][:4]):
+    start = 0.0
+    for i, point in enumerate(s["points"][:4]):  # one line after another
         y = 26 + i * 20
-        d.rectangle((4, y + 6, 8, y + 10), fill="#8ce99a")
-        d.text((13, y), wrap(d, point, font(14, True), lines=1, width=W - 17)[0], font=font(14, True), fill="white")
+        if t is None or t >= start:
+            d.rectangle((4, y + 6, 8, y + 10), fill=MATRIX)
+        line = wrap(d, point, font(14, True), lines=1, width=W - 17)[0]
+        start += decode(d, (13, y), line, font(14, True), "white", None if t is None else t - start)
     bar(d, "press talk to record")
     return img
 
@@ -178,19 +209,41 @@ def recording_screen(seconds):
     return img
 
 
-def state_screen(state, seconds):
-    if state == "recording":
-        return recording_screen(seconds)
+# the 4 recording pills shrink into dots, then the dots hop one after another
+def working_screen(seconds):
     img, d = canvas()
-    d.ellipse((W // 2 - 14, 18, W // 2 + 14, 46), fill=COLOR["time"])
-    d.text((W // 2, 56), "working…", font=font(18, True), fill="white", anchor="ma")
+    k = 4
+    mask = Image.new("L", (W * k, H * k))
+    m = ImageDraw.Draw(mask)
+    shrink = max(0, 1 - seconds / 0.35)
+    for i in range(4):
+        cx = W / 2 + (i - 1.5) * 28
+        w, h = 14 + 10 * shrink, 14 + 30 * shrink
+        cy = 47 - 10 * (1 - shrink) * max(0, math.sin(2 * math.pi * 1.1 * seconds - i * 0.8)) ** 2
+        m.rounded_rectangle(((cx - w / 2) * k, (cy - h / 2) * k, (cx + w / 2) * k, (cy + h / 2) * k),
+                            radius=w * k // 2, fill=255)
+    img.paste(glow(), mask=mask.resize((W, H), Image.BOX))
+    d.text((W // 2, 76), "working…", font=font(18, True), fill="white", anchor="ma")
     bar(d, "one moment")
     return img
 
 
-def saved_screen():
+def state_screen(state, seconds):
+    return recording_screen(seconds) if state == "recording" else working_screen(seconds)
+
+
+# the tick draws itself in 0.35 s. t = seconds since saved, None = done
+def saved_screen(t=None):
     img, d = canvas()
-    d.line([(58, 50), (72, 64), (102, 32)], fill=COLOR["material"], width=7)
+    pts = [(58, 50), (72, 64), (102, 32)]
+    left = sum(math.dist(a, b) for a, b in zip(pts, pts[1:])) * (1 if t is None else 1 - (1 - min(1, t / 0.35)) ** 2)
+    path = pts[:1]
+    for a, b in zip(pts, pts[1:]):
+        f = max(0, min(1, left / math.dist(a, b)))
+        path.append((a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f))
+        left -= math.dist(a, b)
+    if t is None or t > 0:
+        d.line(path, fill=COLOR["material"], width=7, joint="curve")
     d.text((W // 2, 80), "saved", font=font(18, True), fill="white", anchor="ma")
     return img
 
@@ -209,6 +262,16 @@ def read_state():
     if word != _seen[0]:
         _seen[:] = [word, time.monotonic()]
     return word, _seen[1]
+
+
+# seconds since this screen first showed, so each screen animates once when it appears
+_shown = [None, 0.0]
+
+
+def age(key):
+    if key != _shown[0]:
+        _shown[:] = [key, time.monotonic()]
+    return time.monotonic() - _shown[1]
 
 
 def pending(conn):
@@ -244,16 +307,18 @@ def confirm(conn, record_id):
 # what to show now, and which record ok would confirm (None if ok does nothing)
 def frame(conn, saved_until=0.0):
     if time.time() < saved_until:
-        return saved_screen(), None
+        return saved_screen(age(("saved", saved_until))), None
     state, since = read_state()
     if state != "ready":
+        age(state)  # so the screen after it plays its animation again
         return state_screen(state, time.monotonic() - since), None
     waiting = pending(conn)
     if waiting:
-        return record_screen(waiting[0], len(waiting)), waiting[0]["id"]
+        return record_screen(waiting[0], len(waiting), age(waiting[0]["id"])), waiting[0]["id"]
     s = last_summary(conn)
     if s and time.time() - max(s["since"], saved_until - SAVED_FOR) < SUMMARY_FOR:  # from summary or last ok
-        return summary_screen(s), None
+        return summary_screen(s, age(("summary", s["since"]))), None
+    age("ready")
     return ready_screen(confirmed_today(conn)), None
 
 
