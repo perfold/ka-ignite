@@ -7,6 +7,7 @@
 """
 
 import contextlib
+import os
 import tempfile
 from collections import deque
 from pathlib import Path
@@ -19,7 +20,7 @@ import shared.db
 tmp = Path(tempfile.mkdtemp())
 shared.db.DB_PATH = tmp / "notes.db"  # connect() reads it on every call
 
-from outputs import fake, report, send, sheets, summarize  # noqa: E402
+from outputs import fake, receive, report, send, sheets, summarize  # noqa: E402
 
 summarize.NOTES = tmp / "notes"
 
@@ -176,4 +177,16 @@ try:
     raise AssertionError("a laptop that's off must fail")
 except send.SendError as e:
     assert e.args[0] == "laptop not found" and "SendFile" not in bus.calls, (e.args, bus.calls)
+
+# the laptop receiver opens a report once it has finished arriving, only once, and again if it's sent again
+incoming = tmp / "incoming"
+incoming.mkdir()
+seen = {}
+arrived = incoming / "takt-2026-12-06.html"
+arrived.write_text("x")
+now = arrived.stat().st_mtime
+assert receive.new_reports(incoming, seen, now + 0.2) == [], "still arriving: not yet"
+assert receive.new_reports(incoming, seen, now + 2) == [arrived] and receive.new_reports(incoming, seen, now + 3) == []
+os.utime(arrived, (now + 10, now + 10))  # the same report, sent again later
+assert receive.new_reports(incoming, seen, now + 12) == [arrived], "a report sent again opens again"
 print("ok")

@@ -8,9 +8,7 @@
   - laptop, mac: system settings > general > sharing > bluetooth sharing on,
     "when receiving items: accept and open" (the report then opens by itself)
   - laptop, windows: settings > bluetooth > send or receive files via bluetooth > receive files
-  - laptop, linux (fedora, ubuntu): keep a receiver running that saves to downloads (sudo dnf install bluez-obexd
-    if it's missing, and systemctl --user stop obex first if it says the name is taken):
-    /usr/libexec/bluetooth/obexd --auto-accept --root=$HOME/Downloads --nodetach
+  - laptop, linux (fedora, ubuntu): keep outputs/receive.py running, it receives the report and opens it
   - pair them: on the laptop open the bluetooth settings (so it can be found), on the pi run bluetoothctl:
     scan on, wait for the laptop's name, pair <address>, confirm the code on both, trust <address>, quit.
     mac address: system settings > bluetooth (option-click the menu bar icon) or system_profiler SPBluetoothDataType
@@ -49,8 +47,7 @@ OBEX = DBusAddress("/org/bluez/obex", bus_name="org.bluez.obex", interface="org.
 # every change on obexd's objects: a transfer's end only shows as one of these, its object is gone right after
 CHANGES = MatchRule(type="signal", interface="org.freedesktop.DBus.Properties", member="PropertiesChanged",
                     path_namespace="/org/bluez/obex")
-RECEIVER = ("accept the file on the laptop, or start its receiver. linux: "
-            "/usr/libexec/bluetooth/obexd --auto-accept --root=$HOME/Downloads --nodetach")
+RECEIVER = "accept the file on the laptop, or start its receiver. linux: python3 outputs/receive.py"
 
 
 class SendError(Exception):
