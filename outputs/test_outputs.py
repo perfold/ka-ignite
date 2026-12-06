@@ -12,13 +12,14 @@ from collections import deque
 from pathlib import Path
 
 from jeepney import DBusAddress, HeaderFields, new_error, new_method_return, new_signal
+from openpyxl import load_workbook
 
 import shared.db
 
 tmp = Path(tempfile.mkdtemp())
 shared.db.DB_PATH = tmp / "notes.db"  # connect() reads it on every call
 
-from outputs import fake, report, send, summarize  # noqa: E402
+from outputs import fake, report, send, sheets, summarize  # noqa: E402
 
 summarize.NOTES = tmp / "notes"
 
@@ -63,8 +64,22 @@ assert msg["sms"] == "sms:&body=Tell%20bob.%20From%20the%20voice%20note%20at%201
 
 
 day = report.latest_day()
-html, pdf, orders_csv = report.write(day, out=tmp / "reports")
+html, pdf, orders_csv, *xlsx = report.write(day, out=tmp / "reports")
 page = html.read_text()
+
+# the excel reports: one per kind of record, every confirmed record of that kind, in the same standard layout
+assert [p.name for p in xlsx] == [f"orders-{day}.xlsx", f"timesheet-{day}.xlsx", f"problems-{day}.xlsx"]
+kept = report.confirmed(day)
+for path, kind, title in zip(xlsx, ("material", "time", "issue"), ("material order list", "timesheet", "problem log")):
+    ws = load_workbook(path).active
+    assert ws["A1"].value == title and ws["B6"].value == path.stem and ws.print_title_rows == "$8:$8", path.name
+    table = [row for row in ws.iter_rows(min_row=sheets.TABLE_ROW + 1, values_only=True) if isinstance(row[0], int)]
+    assert len(table) == sum(r["type"] == kind for r in kept) > 0, (path.name, table)
+ts = load_workbook(xlsx[1]).active
+total = next(row for row in ts.iter_rows(values_only=True) if "total" in row)
+assert total[4] == f"=SUM(E{sheets.TABLE_ROW + 1}:E{sheets.TABLE_ROW + 2})", total
+assert page.count("data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;base64,") == 3
+assert "ferrofluid" not in page and "data-replay" not in page, "no animation in the laptop view"
 assert page.count('class="mindmap"') == 4 and "call the plumber about the drain" in page and "data:application/pdf;base64," in page
 # order -> mail draft, the rest -> reminder (calendar entry), plus one calendar file with all of them
 assert page.count('href="data:text/calendar;base64,') == 3 + 1 and page.count('href="mailto:?subject=order%20') == 2
@@ -94,8 +109,10 @@ kept = report.confirmed("2026-11-30")
 assert "natalia" in report.notes(kept)[0]["summary"], "the saved summary still has it"
 [n] = report.notes(kept, report.discarded("2026-11-30"))
 assert n["summary"] == "2 box screws." and n["todos"] == [{"text": "order 2 box screws", "due": "none"}], n
-r_page = report.write("2026-11-30", out=tmp / "discarded")[0].read_text()
-assert r_page.count('<dialog class="sheet" id="todo-') == 1, "only the kept record's to-do in the laptop view"
+r_files = report.write("2026-11-30", out=tmp / "discarded")
+assert r_files[0].read_text().count('<dialog class="sheet" id="todo-') == 1, "only the kept record's to-do in the laptop view"
+problems = [c for row in load_workbook(r_files[5]).active.iter_rows(values_only=True) for c in row if c]
+assert "none" in problems and not any("natalia" in str(c) for c in problems), "the discarded problem isn't logged"
 
 assert fake.remove() == 9 and not list(summarize.NOTES.glob("demo-*"))
 

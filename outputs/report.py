@@ -1,14 +1,14 @@
 """
-- the day's report from confirmed records, three files in data/reports/<day>/:
+- the day's report from confirmed records, six files in data/reports/<day>/:
   - takt-<day>.html: the laptop view, laid out like the pocket app: notes by day (search, filter by job),
     a note's summary, records, action items, calendar events, mind map and transcript, the to-dos by due day,
-    and the report. one file that opens offline with the pdf and the csv inside it, so one file over bluetooth
-    is enough. a to-do opens as a sheet: an e-mail draft (order, send, ask ...) for the laptop's mail app, a text
-    for the messages app (tell, text ...), or a reminder (an .ics calendar entry with an alert on its due day),
-    and mark as done. opening a note replays the device's steps with their measured times over a ferrofluid
-    ball, then the summary types itself
+    and the report. one file that opens offline with the pdf, the csv and the excel reports inside it, so one
+    file over bluetooth is enough. a to-do opens as a sheet: an e-mail draft (order, send, ask ...) for the
+    laptop's mail app, a text for the messages app (tell, text ...), or a reminder (an .ics calendar entry with
+    an alert on its due day), and mark as done. each note shows how long the device took for it
   - report-<day>.pdf: work report with hours, materials, problems and note summaries, for the customer to sign
   - orders-<day>.csv: materials to order, summed per item, unit and job
+  - orders-, timesheet- and problems-<day>.xlsx: business reports in a standard layout (outputs/sheets.py)
 - reads only confirmed rows (AGENTS.md) and the note summaries outputs/summarize.py wrote
 - run from the repo root: uv run python -m outputs.report [yyyy-mm-dd]   (default: latest day with confirmed rows)
 """
@@ -24,6 +24,7 @@ from urllib.parse import quote, urlencode
 from fpdf import FPDF
 from jinja2 import Environment, FileSystemLoader
 
+from outputs import sheets
 from outputs.summarize import clean, from_records, label, load as summary_of
 from shared.db import connect
 
@@ -319,7 +320,7 @@ def attach(path):
     return {"name": path.name, "data": base64.b64encode(path.read_bytes()).decode()}
 
 
-def laptop_view(day, rows, day_notes, pdf, orders_csv):
+def laptop_view(day, rows, day_notes, pdf, orders_csv, xlsx=()):
     env = Environment(loader=FileSystemLoader(Path(__file__).parent), autoescape=True)
     todos = todo_list(day, day_notes)
     d = date.fromisoformat(day)
@@ -328,10 +329,17 @@ def laptop_view(day, rows, day_notes, pdf, orders_csv):
         company=COMPANY, worker=WORKER, initials="".join(w[0] for w in WORKER.split()[:2]).upper(),
         totals=totals(rows), notes=day_notes, todos=todos, todo_days=by_day(todos),
         jobs=sorted({n["job"] for n in day_notes if n["job"]}),
-        pdf=attach(pdf), csv=attach(orders_csv), all_ics=base64.b64encode(ics(todos)).decode())
+        pdf=attach(pdf), csv=attach(orders_csv), all_ics=base64.b64encode(ics(todos)).decode(),
+        sheets=[(attach(p), title, about) for p, (title, about) in zip(xlsx, SHEETS)])
 
 
-# writes the day's three files and returns their paths: html, pdf, csv
+# the excel reports' links in the laptop view, in the order sheets.write returns them
+SHEETS = [("material order list", "every material, numbered, to order from the supplier"),
+          ("timesheet", "hours per task, the day's total, lines to sign"),
+          ("problem log", "every problem, its job, when it's due")]
+
+
+# writes the day's files and returns their paths: html, pdf, csv, then the three excel reports
 def write(day=None, out=OUT):
     day = day or latest_day()
     if not day:
@@ -346,8 +354,9 @@ def write(day=None, out=OUT):
         writer = csv.writer(f, delimiter=";")
         writer.writerow(("item", "quantity", "unit", "job"))
         writer.writerows((i, num(q), u, j) for i, q, u, j in orders(rows))
-    html.write_text(laptop_view(day, rows, day_notes, pdf, orders_csv), encoding="utf-8")
-    return html, pdf, orders_csv
+    xlsx = sheets.write(day, rows, folder, COMPANY, WORKER)
+    html.write_text(laptop_view(day, rows, day_notes, pdf, orders_csv, xlsx), encoding="utf-8")
+    return html, pdf, orders_csv, *xlsx
 
 
 def main():

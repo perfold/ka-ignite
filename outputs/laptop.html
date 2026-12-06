@@ -325,6 +325,9 @@ dialog.mapview svg { width: 100%; height: auto; }
         <span class="txt"><b>work report (pdf)</b><small>hours, materials, problems, for the customer to sign</small></span><span class="go">{{ icon('right') }}</span></a>
       <a download="{{ csv.name }}" href="data:text/csv;base64,{{ csv.data }}"><span class="appicon">{{ icon('table') }}</span>
         <span class="txt"><b>order list (csv)</b><small>materials to order, opens in excel</small></span><span class="go">{{ icon('right') }}</span></a>
+      {% for s, title, about in sheets %}<a download="{{ s.name }}" href="data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;base64,{{ s.data }}"><span class="appicon">{{ icon('table') }}</span>
+        <span class="txt"><b>{{ title }} (excel)</b><small>{{ about }}</small></span><span class="go">{{ icon('right') }}</span></a>
+      {% endfor %}
       {% if todos %}<a download="todos-{{ day }}.ics" href="data:text/calendar;base64,{{ all_ics }}">{{ app('reminder', cal[0], cal[1]) }}
         <span class="txt"><b>all to-dos to calendar</b><small>one entry with an alert per to-do</small></span><span class="go">{{ icon('right') }}</span></a>{% endif %}
     </div>
