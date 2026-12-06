@@ -1,11 +1,12 @@
 """
 - smallest check of outputs/: demo notes -> notes waiting for a summary -> the day's report (html, pdf, csv),
-  to-do due dates, calendar entries and mail drafts
+  to-do due dates, calendar entries and mail drafts, the bluetooth push against a fake busctl
 - the language model itself isn't run here, only what comes before and after it
 - temporary database and folders, never touches data/
 - run from the repo root: uv run python -m outputs.test_outputs
 """
 
+import os
 import tempfile
 from pathlib import Path
 
@@ -14,7 +15,7 @@ import shared.db
 tmp = Path(tempfile.mkdtemp())
 shared.db.DB_PATH = tmp / "notes.db"  # connect() reads it on every call
 
-from outputs import fake, report, summarize  # noqa: E402
+from outputs import fake, report, send, summarize  # noqa: E402
 
 summarize.NOTES = tmp / "notes"
 
@@ -77,4 +78,30 @@ with conn:
 assert report.write(day, out=tmp / "plain")[1].stat().st_size > 1000
 
 assert fake.remove() == 9 and not list(summarize.NOTES.glob("demo-*"))
+
+# bluetooth push, with a fake busctl that answers like obexd: the transfer ends as a signal on the monitor
+T = "/org/bluez/obex/client/session0/transfer0"
+signal = '{"type":"signal","path":"%s","member":"PropertiesChanged","payload":{"type":"sa{sv}as","data":["org.bluez.obex.Transfer1",{"Status":{"type":"s","data":"%s"}},[]]}}'
+assert send.finished(signal % (T, "complete"), T) == "complete" and send.finished(signal % (T, "active"), T) is None
+assert send.finished(signal % (T + "0", "complete"), T) is None, "transfer10 is not transfer1"
+assert send.why("Call failed: The name org.bluez.obex was not provided by any .service files")[0] == "obexd missing"
+assert send.why("Call failed: Host is down")[0] == "laptop not found" and send.why("")[0] == "not sent"
+bin_dir = tmp / "bin"
+bin_dir.mkdir()
+for end in ("complete", "error", None):
+    (bin_dir / "busctl").write_text(f"""#!/bin/sh
+case "$*" in
+  *monitor*) echo '{signal % (T, "active")}'; {"echo '" + signal % (T, end) + "';" if end else ""} exec sleep 30;;
+  *CreateSession*) echo '{{"type":"o","data":["/org/bluez/obex/client/session0"]}}';;
+  *SendFile*) echo '{{"type":"oa{{sv}}","data":["{T}",{{}}]}}';;
+esac
+""")
+    (bin_dir / "busctl").chmod(0o755)
+    os.environ["PATH"], send.TIMEOUT = f"{bin_dir}:{os.environ['PATH']}", 2
+    try:
+        send.push(tmp / "x.html", "10:9F:41:B0:5B:E2")
+        result = "complete"
+    except send.SendError as e:
+        result = e.args[0]
+    assert result == {"complete": "complete", "error": "laptop said no", None: "no answer"}[end], (end, result)
 print("ok")

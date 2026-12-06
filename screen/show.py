@@ -10,7 +10,9 @@
 - each screen animates once when it appears: text writes itself matrix-style, numbers count up, dots bounce
   while working, the saved tick draws itself. then it stands still
 - also saves data/screen.png (twice the size) so the laptop view can mirror the screen
-- mac: enter = ok. pi: add --pi (spi must be on, see docs/build/README.md step 4)
+- hold ok for 2 s: writes the day's report and sends it to the laptop over bluetooth (outputs/send.py),
+  the screen shows sending, then sent or why not. a short press still confirms (on release)
+- mac: enter = ok, s + enter = send. pi: add --pi (spi must be on, see docs/build/README.md step 4)
 - run from the repo root: uv run python -m screen.show [--pi | --shots]
 """
 
@@ -19,6 +21,7 @@ import math
 import os
 import queue
 import random
+import subprocess
 import sys
 import threading
 import time
@@ -41,6 +44,8 @@ OK_PIN = 5                 # gpio 5 = physical pin 29, other leg to gnd (pin 30)
 ROTATION, BGR = 90, False  # calibration knobs: ROTATION = 270 if upside down, BGR = True if red and blue swap
 X_OFF, Y_OFF = 0, 0        # set 1 or 2 if a stripe of noise shows at one edge
 SAVED_FOR = 1.2            # seconds the "saved" tick stays up
+HOLD_S = 2                 # hold ok this long to send the report
+SENT_FOR = 4               # seconds "sent" or "not sent" stays up
 SUMMARY_FOR = 60           # seconds the last note's summary stays on the ready screen
 
 FONTS = {  # first file that exists wins: macos while developing, raspberry pi os on the device
@@ -210,7 +215,7 @@ def recording_screen(seconds):
 
 
 # the 4 recording pills shrink into dots, then the dots hop one after another
-def working_screen(seconds):
+def working_screen(seconds, text="working…", hint="one moment"):
     img, d = canvas()
     k = 4
     mask = Image.new("L", (W * k, H * k))
@@ -223,8 +228,8 @@ def working_screen(seconds):
         m.rounded_rectangle(((cx - w / 2) * k, (cy - h / 2) * k, (cx + w / 2) * k, (cy + h / 2) * k),
                             radius=w * k // 2, fill=255)
     img.paste(glow(), mask=mask.resize((W, H), Image.BOX))
-    d.text((W // 2, 76), "working…", font=font(18, True), fill="white", anchor="ma")
-    bar(d, "one moment")
+    d.text((W // 2, 76), text, font=font(18, True), fill="white", anchor="ma")
+    bar(d, hint)
     return img
 
 
@@ -233,7 +238,7 @@ def state_screen(state, seconds):
 
 
 # the tick draws itself in 0.35 s. t = seconds since saved, None = done
-def saved_screen(t=None):
+def saved_screen(t=None, text="saved"):
     img, d = canvas()
     pts = [(58, 50), (72, 64), (102, 32)]
     left = sum(math.dist(a, b) for a, b in zip(pts, pts[1:])) * (1 if t is None else 1 - (1 - min(1, t / 0.35)) ** 2)
@@ -244,8 +249,50 @@ def saved_screen(t=None):
         left -= math.dist(a, b)
     if t is None or t > 0:
         d.line(path, fill=COLOR["material"], width=7, joint="curve")
-    d.text((W // 2, 80), "saved", font=font(18, True), fill="white", anchor="ma")
+    d.text((W // 2, 80), text, font=font(18, True), fill="white", anchor="ma")
     return img
+
+
+def not_sent_screen(reason):
+    img, d = canvas()
+    d.text((W // 2, 30), "not sent", font=font(18, True), fill=COLOR["issue"], anchor="ma")
+    for i, line in enumerate(wrap(d, reason, font(13))):
+        d.text((W // 2, 60 + i * 17), line, font=font(13), fill="white", anchor="ma")
+    bar(d, "hold ok to try again")
+    return img
+
+
+# the report on its way to the laptop: [word, since (monotonic), short reason]. word: None, sending, sent, failed
+_send = [None, 0.0, ""]
+
+
+def send_report():
+    if _send[0] == "sending":
+        return
+    _send[:] = ["sending", time.monotonic(), ""]
+
+    def work():  # its own process: writing the pdf would stall the animations in this one
+        try:
+            out = subprocess.run([sys.executable, "-m", "outputs.send"], cwd=ROOT, capture_output=True, text=True,
+                                 timeout=300)
+        except subprocess.TimeoutExpired:
+            _send[:] = ["failed", time.monotonic(), "no answer"]
+            return
+        print(f"send: {(out.stdout or out.stderr).strip()}")
+        reason = (out.stderr.strip().splitlines() or ["unknown error"])[-1].split(":")[0]
+        _send[:] = ["sent", time.monotonic(), ""] if out.returncode == 0 else ["failed", time.monotonic(), reason]
+
+    threading.Thread(target=work, daemon=True).start()
+
+
+def send_screen():
+    word, since, reason = _send
+    t = time.monotonic() - since
+    if word == "sending":
+        return working_screen(t, "sending…", "report to the laptop")
+    if word and t < SENT_FOR:
+        return saved_screen(t, "sent") if word == "sent" else not_sent_screen(reason)
+    return None
 
 
 # the state word and when this screen first saw it. counted on the monotonic clock, not the file's time:
@@ -312,6 +359,9 @@ def frame(conn, saved_until=0.0):
     if state != "ready":
         age(state)  # so the screen after it plays its animation again
         return state_screen(state, time.monotonic() - since), None
+    sending = send_screen()
+    if sending:
+        return sending, None
     waiting = pending(conn)
     if waiting:
         return record_screen(waiting[0], len(waiting), age(waiting[0]["id"])), waiting[0]["id"]
@@ -338,18 +388,29 @@ def pi_setup(keys):
     disp = st7735.ST7735R(board.SPI(), cs=digitalio.DigitalInOut(board.CE0), dc=digitalio.DigitalInOut(board.D25),
                           rst=digitalio.DigitalInOut(board.D24), baudrate=24_000_000, rotation=ROTATION, bgr=BGR,
                           x_offset=X_OFF, y_offset=Y_OFF)
-    btn = Button(OK_PIN)
-    btn.when_pressed = lambda: keys.put("ok")
+    btn = Button(OK_PIN, hold_time=HOLD_S)
+    held = [False]
+
+    def on_held():
+        held[0] = True
+        keys.put("send")
+
+    def on_released():  # a short press is ok, a long one was send
+        if not held[0]:
+            keys.put("ok")
+        held[0] = False
+
+    btn.when_held, btn.when_released = on_held, on_released
     return disp.image, btn  # keep btn referenced, else gpiozero lets the pin go
 
 
 def mac_setup(keys):
     def read():
-        for _ in sys.stdin:
-            keys.put("ok")
+        for line in sys.stdin:
+            keys.put("send" if line.strip() == "s" else "ok")
 
     threading.Thread(target=read, daemon=True).start()
-    print(f"screen: {MIRROR.relative_to(ROOT)} · enter = ok · ctrl+c to stop")
+    print(f"screen: {MIRROR.relative_to(ROOT)} · enter = ok · s + enter = send · ctrl+c to stop")
     return None, None
 
 
@@ -361,8 +422,9 @@ def run(pi):
     while True:
         img, ok_target = frame(conn, saved_until)
         try:
-            keys.get_nowait()
-            if ok_target and confirm(conn, ok_target):
+            if keys.get_nowait() == "send":
+                send_report()
+            elif ok_target and confirm(conn, ok_target):
                 saved_until = time.time() + SAVED_FOR
                 continue
         except queue.Empty:
@@ -388,6 +450,7 @@ def shots():
              dict(base, type="unknown", job=None, transcript="uh the thing at the back, we'll see tomorrow")]
     imgs = [ready_screen(fakes[:3]), state_screen("recording", 7), state_screen("working", 0),
             *[record_screen(r, 3 - i) for i, r in enumerate(fakes)], saved_screen(),
+            working_screen(0, "sending…", "report to the laptop"), not_sent_screen("laptop not found"),
             summary_screen({"time": now[11:16], "points": ["walk 1 h", "water damage", "grey tiles", "3 bags tile adhesive"]})]
     cols, s, gap = 4, 2, 12
     sheet = Image.new("RGB", (gap + cols * (W * s + gap), gap + -(-len(imgs) // cols) * (H * s + gap)), "#5c5c5c")

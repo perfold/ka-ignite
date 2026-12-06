@@ -64,6 +64,18 @@ def main():
     assert show.frame(conn)[0].tobytes() == show.summary_screen(s).tobytes(), "a new summary shows on the ready screen"
     os.utime(show.NOTES / "n2.json", (0, 0))
     assert show.frame(conn)[0].tobytes() != show.summary_screen(s).tobytes(), "after a minute: the day's totals again"
+
+    # hold ok: the send screens come before records, ok does nothing on them
+    (show.NOTES / "n3.json").write_text("{}")
+    with conn:
+        conn.execute("INSERT INTO records (id, note_id, type, transcript, created_at) VALUES ('n3-1', 'n3', 'issue', 'x', '2026-12-05T12:00:00')")
+    show._send[:] = ["sending", time.monotonic(), ""]
+    img, target = show.frame(conn)
+    assert target is None and img.tobytes() != show.record_screen(dict(conn.execute("SELECT * FROM records WHERE id = 'n3-1'").fetchone()), 1).tobytes()
+    show._send[:] = ["failed", time.monotonic(), "laptop not found"]
+    assert show.frame(conn)[0].tobytes() == show.not_sent_screen("laptop not found").tobytes()
+    show._send[:] = ["sent", time.monotonic() - show.SENT_FOR, ""]
+    assert show.frame(conn)[1] == "n3-1", "after a few seconds: back to the records"
     print("ok")
 
 
