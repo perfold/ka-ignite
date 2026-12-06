@@ -3,8 +3,8 @@
 - shows what the device is doing (ready, recording, working) and each pending record, oldest first
 - ok confirms the record on the screen (confirmed), talk discards it (rejected, the row is kept).
   those are the only writes screen/ makes to the database
-- talk with no record on the screen records a note from the earbuds (pipeline/record.py): one beep and the
-  recording screen. talk again stops it: two beeps, then working while pipeline/worker.py handles it.
+- talk with no record on the screen records a note from the earbuds (pipeline/record.py): once the mic is really on
+  (about a second, the screen says connecting until then), one beep and the recording screen. talk again stops it: two beeps, then working while pipeline/worker.py handles it.
   a slip under half a second is dropped, and a recording stops by itself after 2 minutes
 - the state comes from data/state, one word: ready, recording, working or missed (no speech heard or the note
   failed: "didn't catch that" for a few seconds, then as ready). who writes it isn't decided yet
@@ -403,6 +403,8 @@ def begin_recording():
             _earbuds[0] = False  # the red bar now, not at the next check
         _beep[0](1, long=True)
         return
+    if not record.live(path):  # the beep waits for the mic to really be on, or a first word said at the beep is lost
+        print("record: the mic sent no sound in time, recording anyway")
     record.write_state("recording")  # the screen shows the recording screen from this word
     _rec[:] = ["recording", proc, path, time.monotonic()]
     _beep[0](1)

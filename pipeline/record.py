@@ -4,6 +4,7 @@
   stop() ends it and moves the file up into data/inbox/, so the worker never reads half a recording
 - connect() brings the earbuds back if they dropped (bluetoothctl) and waits for their mic to show up,
   because pw-record quietly records silence from another source if the earbuds' mic isn't there
+- live() waits until the mic actually sends sound (about a second after start), so the beep comes after that
 - the earbuds' address is in data/earbuds, one line, e.g. 24:B2:31:F3:32:1E. no file: the computer's default mic
 - screen/show.py calls these on the white button and does the beeps, since only one program can hold the buttons
 - try it from the repo root: uv run python -m pipeline.record [seconds]   (default 5, then prints the file)
@@ -25,6 +26,7 @@ EARBUDS = DATA_DIR / "earbuds"
 STATE = DATA_DIR / "state"
 MIN_BYTES = 44 + 16000 * 2 // 2  # wav header plus half a second of 16 khz 16-bit audio: shorter is a slip
 CONNECT_S = 10  # how long connecting the earbuds may take before giving up
+LIVE_S = 3  # how long to wait for the earbuds' mic to start sending sound
 
 
 def earbuds_address() -> str | None:
@@ -81,6 +83,23 @@ def start(address: str | None) -> tuple[subprocess.Popen, Path]:
         return subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=log), path
 
 
+# true once the recording holds a sample that isn't exactly zero. earbuds take about a second to switch from
+# music to call mode, and until then pw-record writes pure zeros: a word said in that time is lost.
+# the beep waits for this, so "talk after the beep" really means the mic is on
+def live(path: Path, timeout: float = LIVE_S) -> bool:
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        try:
+            data = path.read_bytes()
+        except FileNotFoundError:
+            data = b""
+        start = data.find(b"data") + 8  # the samples start after the wav header's data chunk label and size
+        if start >= 8 and data[start:].strip(b"\0"):  # any byte that isn't zero is a sample that isn't
+            return True
+        time.sleep(0.05)
+    return False
+
+
 # ends the recording and hands the file to the worker. none if it's too short to be a note (a slip of the finger)
 def stop(proc: subprocess.Popen, path: Path) -> Path | None:
     if proc.poll() is None:
@@ -104,6 +123,7 @@ def main():
         sys.exit(f"couldn't reach the earbuds at {address}. take them out of the case, or check data/earbuds")
     print(f"recording {seconds:g} s from {source_name(address) if address else 'the default mic'}")
     proc, path = start(address)
+    print("talk now" if live(path) else "the mic sent no sound in time, recording anyway")
     time.sleep(seconds)
     done = stop(proc, path)
     if done is None:

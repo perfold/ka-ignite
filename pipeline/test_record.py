@@ -15,17 +15,22 @@ from pathlib import Path
 
 from pipeline import record
 
-# writes a 16 khz wav a tenth of a second at a time until ctrl+c, like pw-record
+# writes a 16 khz wav a tenth of a second at a time until ctrl+c, like pw-record. pure zeros for the first
+# FAKE_SILENT_S seconds, like earbuds still switching from music to call mode
 FAKE_PW_RECORD = """
-import signal, sys, time, wave
-w = wave.open(sys.argv[-1], "wb")
+import os, signal, sys, time, wave
+f = open(sys.argv[-1], "wb")
+w = wave.open(f, "wb")
 w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000)
 stop = []
 signal.signal(signal.SIGINT, lambda *_: stop.append(1))
+silent_until = time.monotonic() + float(os.environ.get("FAKE_SILENT_S", "0"))
 while not stop:
-    w.writeframes(b"\\x01\\x00" * 1600)
+    w.writeframes((b"\\0\\0" if time.monotonic() < silent_until else b"\\x01\\x00") * 1600)
+    f.flush()
     time.sleep(0.1)
 w.close()
+f.close()
 """
 FAKE_BLUETOOTHCTL = 'if [ "$1 $2" = "info AA:BB" ]; then echo "\tConnected: yes"; else echo "\tConnected: no"; fi\n'
 FAKE_PACTL = 'echo "79\tbluez_input.AA:BB\tPipeWire\ts16le 1ch 16000Hz\tSUSPENDED"\n'
@@ -69,6 +74,19 @@ def main():
     time.sleep(0.2)  # a double tap
     assert record.stop(proc, path) is None and not path.exists(), "a slip shorter than half a second is dropped"
     assert sorted(p.name for p in record.INBOX.glob("*.wav")) == [done.name], "only the real note reaches the worker"
+
+    os.environ["FAKE_SILENT_S"] = "0.6"  # earbuds still switching modes: zeros first
+    time.sleep(1)  # a new second, so this recording gets its own file name
+    proc, path = record.start("AA:BB")
+    start = time.monotonic()
+    assert record.live(path), "the mic comes on"
+    assert time.monotonic() - start >= 0.4, "live() must wait for real sound, not just for the file"
+    record.stop(proc, path)
+    os.environ["FAKE_SILENT_S"] = "30"  # a mic that never comes on
+    time.sleep(1)
+    proc, path = record.start("AA:BB")
+    assert not record.live(path, timeout=0.5), "no sound: say so instead of waiting forever"
+    record.stop(proc, path)
 
     record.write_state("recording")
     assert record.STATE.read_text() == "recording\n"

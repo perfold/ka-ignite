@@ -120,7 +120,9 @@ def main():
     beeps, stopped = [], []
     show._beep[0] = lambda times, long=False: beeps.append((times, long))
     real = (show.record.earbuds_address, show.record.connect, show.record.start, show.record.stop,
-            show.record.write_state)
+            show.record.write_state, show.record.live)
+    lives = []
+    show.record.live = lambda path: lives.append(len(beeps)) or True  # beeps so far when the mic came on
     show.record.earbuds_address = lambda: "AA:BB"
     show.record.connect = lambda address: time.sleep(0.3) or True  # slow enough to see connecting on the screen
     show.record.start = lambda address: ("proc", tmp / "note.wav")
@@ -137,6 +139,7 @@ def main():
     assert bar_of(show.frame(conn)[0]) == bar_of(show.working_screen(0, "connecting…", "earbuds"))
     settle("recording")
     assert show.STATE.read_text() == "recording" and beeps == [(1, False)], (show.STATE.read_text(), beeps)
+    assert lives == [0], "the start beep must come after the mic is live, not before"
     show.toggle_recording()
     assert show._rec[0] == "recording" and not stopped, "a press right after the start is the button bouncing"
     show._rec[3] -= show.MIN_RECORD_S
@@ -157,7 +160,7 @@ def main():
     settle(None)
     assert beeps[-1] == (1, True) and show._earbuds[0] is False, "an error beep and the red bar, no recording"
     (show.record.earbuds_address, show.record.connect, show.record.start, show.record.stop,
-     show.record.write_state) = real
+     show.record.write_state, show.record.live) = real
     show._earbuds[0] = None
 
     # the buttons on gpiozero's pretend pins: short presses act when let go, both held sends,
