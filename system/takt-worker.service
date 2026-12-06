@@ -1,0 +1,14 @@
+# voice notes in data/inbox/ -> pending records. installed by system/install.sh
+[Unit]
+Description=takt pipeline worker
+
+[Service]
+WorkingDirectory=%h/ka-ignite
+ExecStart=%h/.local/bin/uv run --offline python -u -m pipeline.worker
+Restart=always
+RestartSec=2
+StandardOutput=append:%h/ka-ignite/data/logs/worker.log
+StandardError=append:%h/ka-ignite/data/logs/worker.log
+
+[Install]
+WantedBy=default.target

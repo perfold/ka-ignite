@@ -1,0 +1,15 @@
+# the screen, both buttons, the buzzer and recording. installed by system/install.sh
+[Unit]
+Description=takt screen, buttons and recording
+After=pipewire.service wireplumber.service
+
+[Service]
+WorkingDirectory=%h/ka-ignite
+ExecStart=%h/.local/bin/uv run --offline python -u -m screen.show --pi
+Restart=always
+RestartSec=2
+StandardOutput=append:%h/ka-ignite/data/logs/screen.log
+StandardError=append:%h/ka-ignite/data/logs/screen.log
+
+[Install]
+WantedBy=default.target

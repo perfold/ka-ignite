@@ -1,0 +1,14 @@
+# note summaries for the screen and the reports. installed by system/install.sh
+[Unit]
+Description=takt note summaries
+
+[Service]
+WorkingDirectory=%h/ka-ignite
+ExecStart=%h/.local/bin/uv run --offline python -u -m outputs.summarize
+Restart=always
+RestartSec=2
+StandardOutput=append:%h/ka-ignite/data/logs/summarize.log
+StandardError=append:%h/ka-ignite/data/logs/summarize.log
+
+[Install]
+WantedBy=default.target
