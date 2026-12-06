@@ -24,7 +24,7 @@ from urllib.parse import quote, urlencode
 from fpdf import FPDF
 from jinja2 import Environment, FileSystemLoader
 
-from outputs.summarize import clean, label, load as summary_of
+from outputs.summarize import clean, from_records, label, load as summary_of
 from shared.db import connect
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -56,6 +56,15 @@ def confirmed(day):
         "SELECT * FROM records WHERE status = 'confirmed' AND date(created_at) = ? ORDER BY created_at, id", (day,))]
     conn.close()
     return rows
+
+
+# notes the worker discarded a record from: their saved summary was written before review and still mentions it
+def discarded(day):
+    conn = connect()
+    ids = {r[0] for r in conn.execute(
+        "SELECT DISTINCT note_id FROM records WHERE status = 'rejected' AND date(created_at) = ?", (day,))}
+    conn.close()
+    return ids
 
 
 def latest_day():
@@ -115,13 +124,15 @@ def mindmap(root, topics):
 
 
 # confirmed rows grouped by note, with the note's summary, to-dos and mind map
-def notes(rows):
+def notes(rows, rebuild=()):
     grouped = defaultdict(list)
     for r in rows:
         grouped[r["note_id"]].append(r)
     out = []
     for note_id, recs in grouped.items():
         s = clean(summary_of(note_id) or {})
+        if note_id in rebuild:  # something was discarded: only what the worker kept, rebuilt from the records
+            s = from_records(recs[0]["transcript"], recs)
         time, job = recs[0]["created_at"][11:16], next((r["job"] for r in recs if r["job"]), None)
         first = next((label(r) for r in recs if r["type"] != "unknown"), recs[0]["transcript"])
         out.append({
@@ -329,7 +340,7 @@ def write(day=None, out=OUT):
     folder = out / day
     folder.mkdir(parents=True, exist_ok=True)
     html, pdf, orders_csv = folder / f"takt-{day}.html", folder / f"report-{day}.pdf", folder / f"orders-{day}.csv"
-    day_notes = notes(rows)
+    day_notes = notes(rows, discarded(day))
     pdf_report(day, rows, day_notes, pdf)
     with open(orders_csv, "w", newline="", encoding="utf-8-sig") as f:  # bom + ";" so excel opens it right
         writer = csv.writer(f, delimiter=";")

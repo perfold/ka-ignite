@@ -77,6 +77,23 @@ with conn:
     conn.execute("UPDATE records SET job = 'müller → bad' WHERE job = 'miller'")
 assert report.write(day, out=tmp / "plain")[1].stat().st_size > 1000
 
+# a record the worker discarded stays out of the notes and to-dos, though the note's saved summary (written
+# before review) still mentions it
+with conn:
+    conn.executemany(
+        "INSERT INTO records (id, note_id, type, item, quantity, unit, description, transcript, status, created_at)"
+        " VALUES (?, 'r', ?, ?, ?, ?, ?, 'two boxes of screws and the wife of natalia', ?, '2026-11-30T09:00:00')",
+        [("r-1", "material", "screws", 2, "box", None, "confirmed"),
+         ("r-2", "issue", None, None, None, "wife of natalia finished", "rejected")])
+both = [dict(r) for r in conn.execute("SELECT * FROM records WHERE note_id = 'r' ORDER BY id")]
+summarize.save("r", summarize.from_records(both[0]["transcript"], both))  # as the summarizer wrote it before review
+kept = report.confirmed("2026-11-30")
+assert "natalia" in report.notes(kept)[0]["summary"], "the saved summary still has it"
+[n] = report.notes(kept, report.discarded("2026-11-30"))
+assert n["summary"] == "2 box screws." and n["todos"] == [{"text": "order 2 box screws", "due": "none"}], n
+r_page = report.write("2026-11-30", out=tmp / "discarded")[0].read_text()
+assert r_page.count('<dialog class="sheet" id="todo-') == 1, "only the kept record's to-do in the laptop view"
+
 assert fake.remove() == 9 and not list(summarize.NOTES.glob("demo-*"))
 
 # bluetooth push, with a fake busctl that answers like obexd: the transfer ends as a signal on the monitor
