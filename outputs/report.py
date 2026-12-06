@@ -3,8 +3,10 @@
   - takt-<day>.html: the laptop view, laid out like the pocket app: notes by day (search, filter by job),
     a note's summary, records, action items, calendar events, mind map and transcript, the to-dos by due day,
     and the report. one file that opens offline with the pdf and the csv inside it, so one file over bluetooth
-    is enough. a to-do opens as a sheet: an e-mail draft (order, send, ask ...) for the laptop's mail app, or
-    a reminder (an .ics calendar entry with an alert on its due day), and mark as done
+    is enough. a to-do opens as a sheet: an e-mail draft (order, send, ask ...) for the laptop's mail app, a text
+    for the messages app (tell, text ...), or a reminder (an .ics calendar entry with an alert on its due day),
+    and mark as done. opening a note replays the device's steps with their measured times over a ferrofluid
+    ball, then the summary types itself
   - report-<day>.pdf: work report with hours, materials, problems and note summaries, for the customer to sign
   - orders-<day>.csv: materials to order, summed per item, unit and job
 - reads only confirmed rows (AGENTS.md) and the note summaries outputs/summarize.py wrote
@@ -28,8 +30,11 @@ from shared.db import connect
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "data" / "reports"
 COMPANY, WORKER = "demo handwerk gmbh", "max muster"  # demo values, change for a real company
+SITES = {"miller": "Kaiserstraße 12, 76131 Karlsruhe",  # where each job is: demo values (kit buildings)
+         "schmidt": "Hermann-von-Helmholtz-Platz 1, 76344 Eggenstein-Leopoldshafen"}
 TODO_AT = "0800"  # calendar entries start at 08:00 on their due day, with an alert
-MAIL_VERBS = {"order", "send", "email", "e-mail", "write", "ask", "tell", "inform", "message"}  # else a reminder
+MAIL_VERBS = {"order", "send", "email", "e-mail", "write", "ask"}
+MESSAGE_VERBS = {"tell", "inform", "message", "text"}  # a text in the messages app. anything else: a reminder
 FONTS = {  # first file that exists wins: macos while developing, dejavu on the pi (sudo apt install fonts-dejavu-core)
     False: ["/System/Library/Fonts/Supplemental/Arial.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"],
     True: ["/System/Library/Fonts/Supplemental/Arial Bold.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"],
@@ -120,12 +125,16 @@ def notes(rows):
         time, job = recs[0]["created_at"][11:16], next((r["job"] for r in recs if r["job"]), None)
         first = next((label(r) for r in recs if r["type"] != "unknown"), recs[0]["transcript"])
         out.append({
-            "id": note_id, "time": time, "job": job, "transcript": recs[0]["transcript"],
+            "id": note_id, "time": time, "job": job, "transcript": recs[0]["transcript"], "address": SITES.get(job),
+            "maps": "https://maps.apple.com/?q=" + quote(SITES[job]) if job in SITES else None,
             "title": first if len(first) <= 60 else first[:59].rsplit(" ", 1)[0] + "…",
             "summary": s.get("summary"), "todos": s.get("todos", []),
             "bullets": [b.strip() + "." for b in (s.get("summary") or "").rstrip(".").split(". ") if b.strip()],
             "map": mindmap(job or f"note {time}", s["topics"]) if s.get("topics") else None,
             "records": [{"type": r["type"], "text": label(r)} for r in recs],
+            # what the device did, with its measured times (none for demo notes): the laptop view replays it
+            "steps": [["speech to text", recs[0]["asr_ms"]], ["finding the records", recs[0]["llm_ms"]],
+                      ["writing the summary", None]],
         })
     return out
 
@@ -253,6 +262,11 @@ def ics(todos):
     return "".join(ics_line(line) + "\r\n" for line in lines + ["END:VCALENDAR"]).encode()
 
 
+def kind(text):
+    verb = (text.split() or [""])[0]
+    return "mail" if verb in MAIL_VERBS else "message" if verb in MESSAGE_VERBS else "reminder"
+
+
 # the day's to-dos: due date, and either a mail draft or a reminder (calendar entry). each note gets its own in "tasks"
 def todo_list(day, day_notes):
     todos = []
@@ -265,11 +279,16 @@ def todo_list(day, day_notes):
             text = t["text"]
             todo = {"key": f'{n["id"]}:{i}', "index": len(todos), "text": text, "time": n["time"], "job": n["job"],
                     "context": context, "date": due.isoformat(), "due": t["due"],
-                    "kind": "mail" if text.split()[0] in MAIL_VERBS else "reminder",
+                    "kind": kind(text), "dow": f"{due:%a}".lower(), "dom": due.day,
                     "chip": f"{due:%a}, {due:%b} {due.day}".lower(), "group": f"{due:%A}, {due:%b} {due.day}".lower()}
             if todo["kind"] == "mail":
                 todo["body"] = f"Hello,\n\n{text[0].upper() + text[1:]}.\n\n{context[0].upper() + context[1:]}\n\nBest regards\n{WORKER.title()}"
                 todo["mail"] = "mailto:?" + urlencode({"subject": text, "body": todo["body"]}, quote_via=quote)
+            elif todo["kind"] == "message":
+                # "text mrs miller that i come on tuesday" -> "I come on tuesday." anything else: the to-do and its note
+                said = text.split(" that ", 1)[1] if " that " in text else None
+                todo["body"] = f"{said[0].upper() + said[1:]}." if said else f"{text[0].upper() + text[1:]}. {context[0].upper() + context[1:]}"
+                todo["sms"] = "sms:&body=" + quote(todo["body"])  # opens the messages app with the text in it
             else:
                 todo["ics"] = base64.b64encode(ics([todo])).decode()
             todos.append(todo)
@@ -294,7 +313,7 @@ def laptop_view(day, rows, day_notes, pdf, orders_csv):
     todos = todo_list(day, day_notes)
     d = date.fromisoformat(day)
     return env.get_template("laptop.html").render(
-        day=day, day_label=f"{d:%A}, {d:%b} {d.day} '{d:%y}".lower(), date_label=f"{d.day} {d:%b} {d.year}".lower(),
+        day=day, cal=(f"{d:%a}".lower(), d.day), day_label=f"{d:%A}, {d:%b} {d.day} '{d:%y}".lower(), date_label=f"{d.day} {d:%b} {d.year}".lower(),
         company=COMPANY, worker=WORKER, initials="".join(w[0] for w in WORKER.split()[:2]).upper(),
         totals=totals(rows), notes=day_notes, todos=todos, todo_days=by_day(todos),
         jobs=sorted({n["job"] for n in day_notes if n["job"]}),

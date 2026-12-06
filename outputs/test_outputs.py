@@ -51,6 +51,11 @@ assert str(report.due_date(fri, "none")) == "2026-12-07", "nothing said: next wo
 cal = report.ics([{"key": "n:0", "text": "call müller, today; a " + "long " * 30, "context": "x\ny", "date": wed}]).decode()
 assert "DTSTART:20261202T080000" in cal and "SUMMARY:call müller\\, today\\; a" in cal and "DESCRIPTION:x\\ny" in cal
 assert all(len(line.encode()) <= 75 for line in cal.split("\r\n")) and "\r\n " in cal, "long lines folded"
+assert [report.kind(x) for x in ("order screws", "tell the boss", "text bob", "call the plumber", "")] == [
+    "mail", "message", "message", "reminder", "reminder"]
+note = {"id": "n", "time": "10:00", "job": None, "summary": "leak", "transcript": "", "todos": [{"text": "tell bob", "due": "none"}]}
+[msg] = report.todo_list(wed, [note])
+assert msg["sms"] == "sms:&body=Tell%20bob.%20From%20the%20voice%20note%20at%2010%3A00%3A%20leak" and msg["dom"] == 3, msg
 
 
 day = report.latest_day()
@@ -59,7 +64,8 @@ page = html.read_text()
 assert page.count('class="mindmap"') == 4 and "call the plumber about the drain" in page and "data:application/pdf;base64," in page
 # order -> mail draft, the rest -> reminder (calendar entry), plus one calendar file with all of them
 assert page.count('href="data:text/calendar;base64,') == 3 + 1 and page.count('href="mailto:?subject=order%20') == 2
-assert page.count('<dialog class="sheet" id="todo-') == 5
+assert page.count('<dialog class="sheet" id="todo-') == 6 and page.count('href="sms:&amp;body=I%20come%20on%20tuesday."') == 1
+assert page.count('href="https://maps.apple.com/?q=Kaiserstra%C3%9Fe%2012%2C%2076131%20Karlsruhe"') == 4, "every miller note links its site"
 assert "yard" not in page, "pending notes stay out of the report"
 assert pdf.stat().st_size > 1000
 assert orders_csv.read_text(encoding="utf-8-sig").splitlines()[1:] == ["tile adhesive;3;bag;miller", "wood screws 6x60;2;box;miller"]

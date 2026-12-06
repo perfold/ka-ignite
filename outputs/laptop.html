@@ -124,7 +124,7 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 26px 0 0; }
 .stats b { display: block; color: var(--ink); font-size: 26px; font-weight: 700; }
 .links a { display: flex; align-items: center; gap: 14px; padding: 16px 18px; }
 .links a + a { border-top: 1px solid var(--line); }
-.links .go { color: var(--mute); }
+.links .go, .site .go { color: var(--mute); }
 .foot { color: var(--mute2); font-size: 13px; text-align: center; margin-top: 26px; }
 
 /* bottom tab bar */
@@ -165,6 +165,37 @@ dialog::backdrop { background: rgba(0, 0, 0, .55); }
 .copied { color: var(--accent) !important; }
 dialog.mapview { width: min(1100px, 96vw); border-radius: 22px; margin: auto; padding: 0 20px 20px; }
 dialog.mapview svg { width: 100%; height: auto; }
+
+/* app icons: our own drawings in the style of the mac apps they open */
+.appicon.logo { background: none; }
+.appicon.logo svg { width: 100%; height: 100%; }
+
+/* opening a note: the device's steps replay over a ferrofluid ball, then the summary types itself */
+.meta .replay { display: inline-flex; align-items: center; gap: 5px; color: var(--accent); font-size: 14px; }
+.loader { margin: 0 0 18px; }
+.orb { display: block; width: 280px; height: 280px; margin: 0 auto 6px; }
+.loader.flat .orb { border-radius: 50%; background: radial-gradient(circle, #050505 0 27%, #1c4a28 29%, #b9efc4 47%, #2f9e44 100%); }
+.steps { list-style: none; margin: 0 0 14px; padding: 0; }
+.steps li { display: flex; align-items: center; gap: 12px; padding: 7px 0; color: var(--mute); transition: color .3s; }
+.steps li.on, .steps li.done { color: var(--ink); }
+.steps .dot { width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--s3); flex: none; position: relative; }
+.steps li.on .dot { border-color: var(--accent) transparent; animation: spin .8s linear infinite; }
+.steps li.done .dot { border-color: var(--accent); background: var(--accent); }
+.steps li.done .dot::after { content: ""; position: absolute; left: 4px; top: 1px; width: 5px; height: 9px;
+  border: solid #000; border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.steps .ms { margin-left: auto; font-variant-numeric: tabular-nums; color: var(--accent); opacity: 0; transition: opacity .3s; }
+.steps li.done .ms { opacity: 1; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.skel { display: grid; gap: 10px; }
+.skel i { display: block; height: 12px; border-radius: 6px; background: linear-gradient(90deg, var(--s1), var(--s3), var(--s1));
+  background-size: 200% 100%; animation: shimmer 1.2s linear infinite; }
+.skel i:nth-child(2) { width: 82%; } .skel i:nth-child(3) { width: 64%; }
+@keyframes shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+.cursor { display: inline-block; width: 8px; height: 1.05em; margin-left: 1px; vertical-align: -3px; background: var(--accent);
+  animation: blink .9s steps(1) infinite; }
+@keyframes blink { 50% { opacity: 0; } }
+.fade { opacity: 0; transform: translateY(8px); transition: opacity .45s, transform .45s cubic-bezier(.2, .8, .2, 1); }
+.fade.in { opacity: 1; transform: none; }
 </style>
 </head>
 <body>
@@ -186,13 +217,26 @@ dialog.mapview svg { width: 100%; height: auto; }
   <symbol id="i-expand" viewBox="0 0 24 24"><path d="M14 5h5v5M10 19H5v-5M19 5l-6 6M5 19l6-6"/></symbol>
   <symbol id="i-person" viewBox="0 0 24 24"><circle cx="12" cy="8.5" r="3.5"/><path d="M5.5 19.5a6.5 6.5 0 0 1 13 0"/></symbol>
   <symbol id="i-tag" viewBox="0 0 24 24"><path d="M4 12.5V5a1 1 0 0 1 1-1h7.5l7.5 7.5-8.5 8.5z"/><circle cx="8.5" cy="8.5" r="1.3"/></symbol>
+  <symbol id="i-replay" viewBox="0 0 24 24"><path d="M5 12a7 7 0 1 0 2.1-5"/><path d="M5 4v4h4"/></symbol>
+  <linearGradient id="g-mail" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5ac8fa"/><stop offset="1" stop-color="#0a6cf0"/></linearGradient>
+  <linearGradient id="g-message" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#6ef07a"/><stop offset="1" stop-color="#1fb83a"/></linearGradient>
+  <clipPath id="c-app"><rect width="44" height="44" rx="10"/></clipPath>
   <symbol id="i-stack" viewBox="0 0 24 24"><path d="m12 4 8 4-8 4-8-4z"/><path d="m4 12 8 4 8-4M4 16l8 4 8-4"/></symbol>
 </svg>
 {% macro icon(name) %}<svg class="i"><use href="#i-{{ name }}"/></svg>{% endmacro %}
+{% macro app(kind, dow='', dom='', big=False) %}<span class="appicon logo{{ ' big' if big }}"><svg viewBox="0 0 44 44" aria-hidden="true">
+  {%- if kind == 'mail' %}<rect width="44" height="44" rx="10" fill="url(#g-mail)"/><rect x="9" y="13" width="26" height="18" rx="3" fill="#fff"/><path d="M10 15l12 9 12-9" fill="none" stroke="#2b8af2" stroke-width="2"/>
+  {%- elif kind == 'message' %}<rect width="44" height="44" rx="10" fill="url(#g-message)"/><ellipse cx="22" cy="21" rx="13" ry="10.5" fill="#fff"/><path d="M12 30c3 0 5-1.5 6-3l-3-1z" fill="#fff"/>
+  {%- elif kind == 'maps' %}<g clip-path="url(#c-app)"><rect width="44" height="44" fill="#eaf1e4"/><circle cx="8" cy="38" r="12" fill="#b6e09c"/>
+    <path d="M-2 31L46 13" stroke="#fff" stroke-width="5"/><path d="M29-2v48" stroke="#ffcf4a" stroke-width="4"/></g>
+    <path d="M18 32c-5-5.5-8-9-8-13a8 8 0 0 1 16 0c0 4-3 7.5-8 13z" fill="#ff3b30"/><circle cx="18" cy="19" r="3.2" fill="#fff"/>
+  {%- else %}<rect width="44" height="44" rx="10" fill="#fff"/><text x="22" y="14" text-anchor="middle" font-size="7.5" font-weight="700" fill="#ff3b30" font-family="-apple-system, system-ui, sans-serif">{{ dow|upper }}</text><text x="22" y="34.5" text-anchor="middle" font-size="20" fill="#111" font-family="-apple-system, system-ui, sans-serif">{{ dom }}</text>
+  {%- endif %}</svg></span>{% endmacro %}
 {% macro todo_row(t) %}
 <li class="row todo-row" data-key="{{ t.key }}" data-text="{{ (t.text ~ ' ' ~ (t.job or ''))|lower }}">
-  <span class="appicon {{ t.kind }}">{{ icon('mail' if t.kind == 'mail' else 'cal') }}</span>
-  <span class="txt"><b>{{ t.text }}</b>{% if t.kind == 'mail' %}<span class="preview"><span>{{ t.body.split('\n\n')[1:]|join(' ')|replace('\n', ' ') }}</span></span>{% endif %}</span>
+  {{ app(t.kind, t.dow, t.dom) }}
+  <span class="txt"><b>{{ t.text }}</b>{% if t.kind == 'mail' %}<span class="preview"><span>{{ t.body.split('\n\n')[1:]|join(' ')|replace('\n', ' ') }}</span></span>
+  {%- elif t.kind == 'message' %}<span class="preview"><span>{{ t.body }}</span></span>{% endif %}</span>
   <a class="review" href="#todo-{{ t.index }}">review</a>
 </li>
 {% endmacro %}
@@ -225,7 +269,7 @@ dialog.mapview svg { width: 100%; height: auto; }
   </section>
 
   {% for n in notes %}{% set ni = loop.index0 %}
-  <section class="view detail" id="v-note-{{ ni }}" hidden>
+  <section class="view detail" id="v-note-{{ ni }}" data-steps="{{ n.steps|tojson|forceescape }}" hidden>
     <div class="top">
       <a class="round" href="#start" aria-label="back">{{ icon('left') }}</a>
       <div class="seg"><button data-seg="transcript">transcript</button><button data-seg="summary" class="on">summary</button></div>
@@ -237,12 +281,15 @@ dialog.mapview svg { width: 100%; height: auto; }
       <span>{{ icon('tag') }}job: {{ n.job or 'none' }}</span>
       <span>{{ icon('stack') }}{{ n.records|length }} record{{ '' if n.records|length == 1 else 's' }}</span>
       <span>{{ icon('check') }}confirmed on the device</span>
+      <button class="replay" data-replay>{{ icon('replay') }}replay</button>
     </div>
     <div class="part" data-part="summary">
       <div class="subtabs"><button class="on" data-sub="notes">notes</button><button data-sub="tasks">tasks</button></div>
       <div data-subpart="notes">
         <h2>summary</h2>
         <ul class="bullets">{% for b in n.bullets %}<li>{{ b }}</li>{% endfor %}</ul>
+        {% if n.address %}<hr><h2>site</h2>
+        <a class="row site" href="{{ n.maps }}" target="_blank" rel="noopener">{{ app('maps') }}<span class="txt"><b>{{ n.address }}</b><small>{{ n.job }} · open in maps</small></span><span class="go">{{ icon('right') }}</span></a>{% endif %}
         <hr><h2>records</h2>
         <div class="chips">{% for r in n.records %}<span class="chip" data-type="{{ r.type }}">{{ r.text }}</span>{% endfor %}</div>
         <hr><h2>action items</h2>
@@ -305,7 +352,7 @@ dialog.mapview svg { width: 100%; height: auto; }
         <span class="txt"><b>work report (pdf)</b><small>hours, materials, problems, for the customer to sign</small></span><span class="go">{{ icon('right') }}</span></a>
       <a download="{{ csv.name }}" href="data:text/csv;base64,{{ csv.data }}"><span class="appicon">{{ icon('table') }}</span>
         <span class="txt"><b>order list (csv)</b><small>materials to order, opens in excel</small></span><span class="go">{{ icon('right') }}</span></a>
-      {% if todos %}<a download="todos-{{ day }}.ics" href="data:text/calendar;base64,{{ all_ics }}"><span class="appicon reminder">{{ icon('cal') }}</span>
+      {% if todos %}<a download="todos-{{ day }}.ics" href="data:text/calendar;base64,{{ all_ics }}">{{ app('reminder', cal[0], cal[1]) }}
         <span class="txt"><b>all to-dos to calendar</b><small>one entry with an alert per to-do</small></span><span class="go">{{ icon('right') }}</span></a>{% endif %}
     </div>
     <p class="foot">made on the device from voice notes the worker confirmed. processed offline, sent over bluetooth.</p>
@@ -322,8 +369,8 @@ dialog.mapview svg { width: 100%; height: auto; }
 <dialog class="sheet" id="todo-{{ t.index }}" aria-label="{{ t.text }}">
   <div class="grab"></div>
   <div class="sheet-top"><button class="round" data-close aria-label="close">{{ icon('close') }}</button>
-    <button class="round" data-copy="{{ t.body if t.kind == 'mail' else t.text ~ '\n\n' ~ t.context }}" aria-label="copy">{{ icon('copy') }}</button></div>
-  <div class="appicon big {{ t.kind }}">{{ icon('mail' if t.kind == 'mail' else 'cal') }}</div>
+    <button class="round" data-copy="{{ t.body if t.kind in ('mail', 'message') else t.text ~ '\n\n' ~ t.context }}" aria-label="copy">{{ icon('copy') }}</button></div>
+  {{ app(t.kind, t.dow, t.dom, big=True) }}
   <h2>{{ t.text }}</h2>
   <div class="chips">
     <span class="chip">{{ icon('person') }}for you</span>
@@ -335,6 +382,9 @@ dialog.mapview svg { width: 100%; height: auto; }
     <div class="draft-head"><span>send e-mail</span></div>
     <p class="subject"><b>subject:</b> {{ t.text }}</p>
     <p>{{ t.body }}</p>
+    {% elif t.kind == 'message' %}
+    <div class="draft-head"><span>send message</span></div>
+    <p>{{ t.body }}</p>
     {% else %}
     <div class="draft-head"><span>reminder · {{ t.chip }}, 08:00</span></div>
     <p>{{ t.text }}</p>
@@ -342,6 +392,7 @@ dialog.mapview svg { width: 100%; height: auto; }
     {% endif %}
   </div>
   {% if t.kind == 'mail' %}<a class="btn-primary" href="{{ t.mail }}">send e-mail</a>
+  {% elif t.kind == 'message' %}<a class="btn-primary" href="{{ t.sms }}">open in messages</a>
   {% else %}<a class="btn-primary" download="todo-{{ t.index + 1 }}.ics" href="data:text/calendar;base64,{{ t.ics }}">add to calendar</a>{% endif %}
   <button class="btn-secondary" data-done="{{ t.key }}">mark as done</button>
 </dialog>
@@ -351,6 +402,12 @@ dialog.mapview svg { width: 100%; height: auto; }
   <div class="sheet-top"><button class="round" data-close aria-label="close">{{ icon('close') }}</button></div>
   <div class="map-big"></div>
 </dialog>
+
+<div class="loader" id="loader" hidden>
+  <canvas class="orb" width="560" height="560" aria-label="ferrofluid ball"></canvas>
+  <ul class="steps"></ul>
+  <div class="skel"><i></i><i></i><i></i></div>
+</div>
 
 <script>
 // everything runs from this one file: views by #hash, ticks and searches stay in this browser
@@ -373,11 +430,14 @@ function route() {
 }
 
 function show(name) {
+  finish();
   view = name;
   for (const v of $$(".view")) v.hidden = v.id !== "v-" + name;
   $(".tabs").hidden = name.startsWith("note-");
   for (const a of $$(".tabs a")) a.classList.toggle("on", a.dataset.tab === name);
   scrollTo(0, 0);
+  const sec = document.getElementById("v-" + name);
+  if (name.startsWith("note-") && !played.has(sec.id) && !still) play(sec);
 }
 
 // a closed sheet goes back to the view behind it, without a new history step
@@ -390,7 +450,10 @@ document.addEventListener("click", e => {
   const b = e.target.closest("button");
   if (!b) return;
   const detail = b.closest(".detail");
-  if (b.dataset.seg) {
+  if (b.dataset.seg || b.dataset.sub) finish();
+  if ("replay" in b.dataset) {
+    finish(); play(detail);
+  } else if (b.dataset.seg) {
     for (const s of $$(".seg button", detail)) s.classList.toggle("on", s === b);
     for (const p of $$(".part", detail)) p.hidden = p.dataset.part !== b.dataset.seg;
   } else if (b.dataset.sub) {
@@ -433,6 +496,159 @@ function filterTodos() {
   for (const r of $$("#v-todos .todo-row")) r.hidden = q && !r.dataset.text.includes(q);
   for (const g of $$("#v-todos .group")) g.hidden = !$(".todo-row:not([hidden])", g);
 }
+
+// ---- opening a note: the device's steps replay with their measured times over a ferrofluid ball,
+// then the summary types itself and the rest fades in. once per note, "replay" for again
+const loader = $("#loader"), still = matchMedia("(prefers-reduced-motion: reduce)").matches, played = new Set();
+const wait = s => new Promise(r => setTimeout(r, s * 1000));
+let run = 0, playing = null;
+
+async function play(sec) {
+  const me = ++run, part = $('[data-part="summary"]', sec), notes = $('[data-subpart="notes"]', sec);
+  played.add(sec.id); playing = sec;
+  for (const b of $$(".seg button", sec)) b.classList.toggle("on", b.dataset.seg === "summary");
+  for (const b of $$(".subtabs button", sec)) b.classList.toggle("on", b.dataset.sub === "notes");
+  for (const p of $$(".part", sec)) p.hidden = true;
+  for (const p of $$("[data-subpart]", sec)) p.hidden = p.dataset.subpart !== "notes";
+  const ul = $(".bullets", notes), kids = [...notes.children], rest = kids.slice(kids.indexOf(ul) + 1);
+  const lis = ul ? $$("li", ul) : [];
+  for (const li of lis) { li.dataset.full ??= li.textContent; li.textContent = ""; }
+  for (const el of rest) el.classList.add("fade"), el.classList.remove("in");
+  const steps = JSON.parse(sec.dataset.steps);
+  $(".steps", loader).replaceChildren(...steps.map(([name, ms]) => {
+    const li = document.createElement("li");
+    li.innerHTML = '<span class="dot"></span><span></span><span class="ms"></span>';
+    li.children[1].textContent = name;
+    li.children[2].textContent = ms == null ? "" : (ms / 1000).toFixed(1) + " s";
+    return li;
+  }));
+  $(".meta", sec).after(loader); loader.hidden = false; ferro.start(); ferro.target = 1;
+  await wait(.5);
+  for (const [i, li] of $$(".steps li", loader).entries()) {
+    if (me !== run) return;
+    li.className = "on"; ferro.target = .8 + Math.random() * .3;
+    const ms = steps[i][1];
+    await wait(ms == null ? 1 : Math.min(3, Math.max(.6, ms / 1000)));  // the real time, kept watchable
+    if (me !== run) return;
+    li.className = "done"; ferro.kick(.6, .5);
+  }
+  ferro.target = 0; await wait(.8);  // field off: the liquid calms into a smooth blob
+  if (me !== run) return;
+  loader.hidden = true; ferro.stop(); part.hidden = false;
+  const cursor = document.createElement("span"); cursor.className = "cursor";
+  const per = Math.min(.022, 2.5 / Math.max(1, lis.reduce((n, li) => n + li.dataset.full.length, 0)));
+  for (const li of lis) for (const ch of li.dataset.full) {
+    li.textContent += ch; li.append(cursor);
+    await wait(per);
+    if (me !== run) return;
+  }
+  rest.forEach((el, i) => setTimeout(() => el.classList.add("in"), i * 90));
+  setTimeout(() => cursor.remove(), 1500);
+  playing = null;
+}
+
+function finish() {  // leaving or tapping mid-way: everything in place at once
+  if (!playing) return;
+  run++; loader.hidden = true; ferro.stop();
+  $('[data-part="summary"]', playing).hidden = false;
+  for (const li of $$("[data-full]", playing)) li.textContent = li.dataset.full;
+  for (const el of $$(".fade", playing)) el.classList.add("in");
+  playing = null;
+}
+
+// the ferrofluid ball: black liquid in a lit glass, raymarched in webgl. each spike has its own spot, width,
+// strength and rhythm, so nothing looks repeated. no webgl: a still picture of the ball instead
+const ferro = (() => {
+  const N = 96, canvas = $(".orb", loader), self = { target: 0, start() {}, stop() {}, kick() {} };
+  const gl = canvas.getContext("webgl", { premultipliedAlpha: false });
+  if (!gl) { loader.classList.add("flat"); return self; }
+  const frag = `precision highp float;
+uniform vec2 res; uniform float t; uniform vec4 dir[${N}]; uniform float h[${N}]; uniform float wob;
+const float R0 = .6, HMAX = .62, RG = 1.38;
+mat3 rotY(float a) { float c = cos(a), s = sin(a); return mat3(c, 0., -s, 0., 1., 0., s, 0., c); }
+mat3 rotX(float a) { float c = cos(a), s = sin(a); return mat3(1., 0., 0., 0., c, s, 0., -s, c); }
+float map(vec3 p) {
+  p = rotX(.35) * rotY(t * .25) * p;
+  float l = length(p);
+  if (l > R0 + HMAX + .15) return l - (R0 + HMAX);
+  vec3 n = p / l; float s = 0.;
+  for (int i = 0; i < ${N}; i++) {
+    float th = sqrt(max(0., 2. * (1. - dot(n, dir[i].xyz))));
+    s = max(s, h[i] * pow(max(0., 1. - th / dir[i].w), 1.7));
+  }
+  float w = wob * (.05 * sin(3. * n.x + t * 1.7) * sin(2.5 * n.y - t * 1.3) * sin(2. * n.z + t)
+                   + .03 * sin(5.3 * n.y + 1.9 * n.x + t * 2.3) * sin(4.1 * n.z - t * 1.1));
+  return (l - R0 - w - s) * .45;
+}
+vec3 glowAt(float r) { return mix(vec3(.93, 1., .95), vec3(.18, .62, .3), smoothstep(.1, 1.25, r)) * (1.1 - .45 * smoothstep(.9, 1.38, r)); }
+vec3 env(vec3 r) {
+  float back = smoothstep(.2, -.9, r.z), key = smoothstep(.6, .95, r.y) * smoothstep(.9, .3, abs(r.x + .25));
+  return glowAt(.6 - .4 * back) * (.25 + .9 * back) + vec3(1.) * key * 1.4;
+}
+void main() {
+  vec2 uv = (gl_FragCoord.xy * 2. - res) / res.y;
+  vec3 ro = vec3(0., 0., 3.4), rd = normalize(vec3(uv, -2.2));
+  vec4 col = vec4(0.);
+  float b = dot(ro, rd), c = dot(ro, ro) - RG * RG, disc = b * b - c;
+  if (disc > 0.) {
+    vec3 gn = normalize(ro + rd * (-b - sqrt(disc)));
+    float f = pow(1. - abs(dot(gn, rd)), 4.), rr = length(uv) / (RG * 2.2 / 3.4) * RG;
+    vec3 glass = vec3(1.) * (f * .9 + .5 * smoothstep(.75, .95, gn.y) * smoothstep(.5, .1, abs(gn.x + .3)));
+    col = vec4(glowAt(rr) + glass, 1.);
+    float d = 0.; vec3 p = ro;
+    for (int i = 0; i < 110; i++) { p = ro + rd * d; float m = map(p); if (m < .0015 || d > 6.) break; d += m; }
+    if (d < 6.) {
+      vec2 e = vec2(.0015, -.0015);
+      vec3 n = normalize(e.xyy * map(p + e.xyy) + e.yyx * map(p + e.yyx) + e.yxy * map(p + e.yxy) + e.xxx * map(p + e.xxx));
+      float fr = .05 + .95 * pow(1. - max(0., dot(n, -rd)), 5.);
+      col = vec4(env(reflect(rd, n)) * fr * 1.15 + glass * .25, 1.);
+    }
+  }
+  gl_FragColor = vec4(sqrt(col.rgb), col.a);
+}`;
+  const sh = (type, src) => { const x = gl.createShader(type); gl.shaderSource(x, src); gl.compileShader(x); return x; };
+  const prog = gl.createProgram();
+  gl.attachShader(prog, sh(gl.VERTEX_SHADER, "attribute vec2 p; void main() { gl_Position = vec4(p, 0., 1.); }"));
+  gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, frag));
+  gl.linkProgram(prog);
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) { loader.classList.add("flat"); return self; }
+  gl.useProgram(prog);
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+  const U = Object.fromEntries(["res", "t", "dir", "h", "wob"].map(n => [n, gl.getUniformLocation(prog, n)]));
+  gl.uniform2f(U.res, canvas.width, canvas.height);
+  let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const S = Array.from({ length: N }, (_, i) => {
+    const y = 1 - (i + .5) / N * 2, r = Math.sqrt(1 - y * y), a = i * 2.39996;
+    return { v: [Math.cos(a) * r + (rnd() - .5) * .32, y + (rnd() - .5) * .32, Math.sin(a) * r + (rnd() - .5) * .32],
+             w: .13 + rnd() * .15, amp: .45 + rnd() * .75, f: [.7 + rnd() * 1.6, 1.9 + rnd() * 2.7, 3.7 + rnd() * 4],
+             p: [rnd() * 6.3, rnd() * 6.3, rnd() * 6.3], drift: [.4 + rnd() * .8, .3 + rnd() * .9], kick: 0 };
+  });
+  const hs = new Float32Array(N), ds = new Float32Array(N * 4);
+  let field = 0, frame = 0;
+  function draw(ms) {
+    const t = ms / 1000;
+    field += (self.target - field) * .05;
+    if (field > .3 && rnd() < .08) S[Math.floor(rnd() * N)].kick = .35 + rnd() * .5;  // random pops while it works
+    S.forEach((s, i) => {
+      const beat = .5 + .3 * Math.sin(t * s.f[0] + s.p[0]) + .22 * Math.sin(t * s.f[1] + s.p[1]) + .15 * Math.sin(t * s.f[2] + s.p[2]);
+      s.kick *= .9;
+      hs[i] = Math.max(0, field * s.amp * Math.max(0, beat) + s.kick * field) * .62;
+      const lean = .09 * field;
+      const x = s.v[0] + lean * Math.sin(t * s.drift[0] + s.p[1]), y = s.v[1] + lean * Math.sin(t * s.drift[1] + s.p[2]),
+            z = s.v[2] + lean * Math.cos(t * s.drift[0] + s.p[0]), l = Math.hypot(x, y, z);
+      ds.set([x / l, y / l, z / l, s.w], i * 4);
+    });
+    gl.uniform1f(U.t, t); gl.uniform1fv(U.h, hs); gl.uniform4fv(U.dir, ds); gl.uniform1f(U.wob, 1 + field * 2.5);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    frame = requestAnimationFrame(draw);
+  }
+  self.start = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(draw); };  // only runs while it shows
+  self.stop = () => cancelAnimationFrame(frame);
+  self.kick = (share, size) => { for (const s of S) if (rnd() < share) s.kick = Math.max(s.kick, size * (.5 + rnd())); };
+  return self;
+})();
 
 $("#q").addEventListener("input", filterNotes);
 $("#job").addEventListener("change", filterNotes);
