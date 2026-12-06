@@ -21,6 +21,6 @@ CREATE TABLE IF NOT EXISTS records (
     vision_label TEXT,              -- optional label from the image model
     asr_ms       INTEGER,           -- speech-to-text time on the device
     llm_ms       INTEGER,           -- language model time on the device
-    status       TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'confirmed')),
+    status       TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'confirmed', 'rejected')),  -- rejected: discarded on the device, kept so nothing is lost
     created_at   TEXT NOT NULL      -- iso 8601 local time, e.g. 2026-12-05T10:42:13
 );
