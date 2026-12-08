@@ -1,5 +1,9 @@
 # 3D-printed case (v4): print and assembly
 
+> **Old version.** The TAKT now uses the v5 case in [`v5/`](v5/README.md): no Pico and no mic pod, the mic is a pair
+> of bluetooth earbuds. This page stays because v5 reuses the v4 rail plate, belt clip, button holder and button caps,
+> and their print settings are here. For the current wiring, see [`v5/README.md`](v5/README.md).
+
 Belt-worn case for the Raspberry Pi 5 (no AI HAT, no camera) with the 1.8" screen, a talk button and an OK button,
 a buzzer, a 30 mm fan in the lid and a separate collar mic pod. Outside: 74 × 126 × 29.5 mm, plus a 12 mm eyelet.
 
@@ -19,7 +23,7 @@ All files are in [`stl/`](stl/), in millimetres. No supports needed.
 | `deckel.stl` (lid) | PLA | outer face down, fan pocket points up | 21 cm³ |
 | `guertelclip.stl` (belt clip) | PETG, it has to flex | on its side | 9 cm³ |
 | `tasterhalter.stl` (button holder) | PLA | flat, switch frames up | 0.6 cm³ |
-| `tastenkappen.stl` **and** `tastenkappen_4-3mm.stl` (button caps) | PLA, red + white if possible | collar down | 0.9 cm³ each |
+| `tastenkappen.stl` **and** `tastenkappen_4-3mm.stl` (button caps) | PLA, white + black if possible (white = talk, black = OK) | collar down | 0.9 cm³ each |
 
 Settings: 0.2 mm layers, 3 walls, 20 % infill, PLA 210 °C, PETG 240 °C.
 Order: rail plate and mic pod first as a quick fit test, then bottom shell, lid, small parts.
@@ -60,7 +64,8 @@ and mic (slides into the pod).
 
 ## Wiring
 
-This is the final pin list (`AGENTS.md` points here). Screen pins follow Joy-IT's manual.
+The v4 pin list, kept for reference. The current one is in [`v5/README.md`](v5/README.md): the buttons and buzzer
+keep these pins, the screen too except pin 1 (its board has no LED pin, the backlight runs from VCC), the Pico rows are gone, and the caps are now white (talk) and black (OK). Screen pins follow Joy-IT's manual.
 
 | Pi pin | Signal | Goes to |
 |---|---|---|

@@ -1,6 +1,6 @@
 # TAKT v5 case
 
-Made from the v4 files in `docs/3d-print/stl` by `build.py` (run from the repo root:
+The current case. Made from the v4 files in `docs/3d-print/stl` by `build.py` (run from the repo root:
 `uv run --no-project --with trimesh --with manifold3d --with scipy --with shapely --with networkx --with rtree python docs/3d-print/v5/build.py docs/3d-print/v5`).
 
 ## What changed from v4
@@ -15,7 +15,7 @@ Made from the v4 files in `docs/3d-print/stl` by `build.py` (run from the repo r
 | USB-C | slot 5 mm tall | notch 16 x 9 mm, any cable plug reaches the Pi |
 | top end | mic cable hole | 5.4 mm hole for the 5 mm LED |
 
-No Pico, no mic pod, no camera.
+No Pico, no mic pod, no camera. The mic is a pair of bluetooth earbuds, see the main [README](../../../README.md).
 
 ## Print
 
@@ -32,15 +32,16 @@ Before printing, check one thing: lay the screen glass-down on the table. If the
 
 The left wall is the wide side with the USB-C notch. The buttons are on the right wall.
 
-1. Heatsink on the Pi's main chip (max 10 mm tall). Pi 5 on the four low posts, USB-C port facing the notch.
-   Self-tapping screws, this is the screw version of the shell.
-2. Buzzer KY-006 on the floor of the top bay (where the Pico used to be), double-sided tape.
+1. Pi 5 on the four low posts, USB-C port facing the notch. Self-tapping screws, this is the screw version of the shell.
+   The final build had no heatsink, only the fan in the lid (the hackathon had no metal heatsinks).
+   If you have one, a stick-on heatsink up to 10 mm tall fits on the Pi's main chip.
+2. Buzzer (Joy-IT KY-006, passive) on the floor of the top bay (where the Pico used to be), double-sided tape.
    S to pin 33, - to pin 34, middle pin unused.
-3. LED KY-034: push the LED into the 5.4 mm hole in the top end wall, next to the eyelet, a dot of hot glue from inside.
-   pin 37 -> 100 ohm resistor -> S, - to pin 25, middle pin unused. Tape or shrink tube over the resistor.
+3. LED: left out of the final build. The 5.4 mm hole in the top end wall stays empty and no code uses an LED.
+   (The plan was a KY-034 with pin 37 -> 100 ohm resistor -> S and - to pin 25, but it didn't light in its one test.)
 4. Buttons: switches into the button holder, wires on the legs. Holder into the two slots on the right wall,
-   caps in from inside (red = talk, top; white = OK, below). Talk to pins 31 + 39, OK to pins 29 + 30.
-5. Plug every jumper straight onto the GPIO header, nothing bent. Run the button, buzzer and LED wires flat
+   caps in from inside (white = talk, top; black = OK, below). Talk to pins 31 + 39, OK to pins 29 + 30.
+5. Plug every jumper straight onto the GPIO header, nothing bent. Run the button and buzzer wires flat
    in the gap along the right wall.
 6. Lid, upside down on the table:
    - fan into its pocket, label towards the Pi, plug into FAN on the Pi
@@ -51,17 +52,16 @@ The left wall is the wide side with the USB-C notch. The buttons are on the righ
 7. Close: tuck the wires in, lid on, 4 screws. The lid must sit flat without pressing. If it doesn't, find the wire
    that's in the way, don't force it.
 8. Rail plate onto the back with 4 countersunk screws, belt clip slides onto the rail.
-9. Power through the USB-C notch. Test: screen shows the ready screen, OK button, buzzer, LED.
+9. Power through the USB-C notch. Test: screen shows the ready screen, both buttons and the buzzer work.
 
 ## Wiring (physical pin numbers)
 
 | part | pins |
 |---|---|
 | screen | VCC 17, GND 20, SCL 23, SDA 19, CS 24, RS/DC 22, RES 18 |
-| OK button (white) | 29 + 30 |
-| talk button (red) | 31 + 39 |
-| buzzer KY-006 | S 33, - 34 |
-| LED KY-034 | S 37 (GPIO 26), - 25 |
+| OK button (black) | 29 + 30 |
+| talk button (white) | 31 + 39 |
+| buzzer Joy-IT KY-006 | S 33, - 34 |
 | fan | FAN socket on the Pi |
 
 ## Pictures
@@ -69,4 +69,5 @@ The left wall is the wide side with the USB-C notch. The buttons are on the righ
 - `takt-v5-top.png`: what sits where, lid removed, cable routes
 - `takt-v5-explode.png`: exploded view
 - `takt-v5-lid.png`: lid from below, with and without the screen
-- `takt-v5-wiring.png`: every wire, pin by pin on the GPIO header (made by `wiring.py`)
+- `takt-v5-wiring.png`: every wire, pin by pin on the GPIO header (made by `wiring.py`, from the repo root:
+  `uv run --no-project --with pillow python docs/3d-print/v5/wiring.py docs/3d-print/v5/takt-v5-wiring.png`)

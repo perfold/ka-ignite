@@ -1,9 +1,13 @@
 # wiring diagram: Pi 5 GPIO header as it sits in the case (top end up, buttons right), every wire to every part
 import sys
+from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 out = sys.argv[1]
-F = "/System/Library/Fonts/Supplemental/Arial{}.ttf"
-f = lambda s, b=False: ImageFont.truetype(F.format(" Bold" if b else ""), s)
+FONTS = [("/System/Library/Fonts/Supplemental/Arial.ttf", "/System/Library/Fonts/Supplemental/Arial Bold.ttf"),
+         ("/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",  # linux: same letter widths as arial
+          "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf")]
+F = next(pair for pair in FONTS if Path(pair[0]).exists())
+f = lambda s, b=False: ImageFont.truetype(F[b], s)
 W, H = 2400, 1960
 im = Image.new("RGB", (W, H), (250, 248, 243)); d = ImageDraw.Draw(im)
 INK, MUTE, BOARD = (30, 30, 30), (95, 95, 95), (35, 38, 42)
@@ -22,10 +26,9 @@ SCREEN = [(17, (240, 140, 30), "VCC", "3.3 V, also feeds the backlight"),
           (22, (60, 110, 200), "RS / DC", "data/command"), (23, (140, 70, 190), "SCL", "clock"),
           (24, (150, 150, 150), "CS", "chip select")]
 RIGHT = {  # part: (box y0, y1, title, sub, [(pin, colour, label)])
-    "ok": (560, 720, "OK button (white)", "no resistor", [(29, (60, 110, 200), "leg A"), (30, (30, 30, 30), "leg B")]),
-    "talk": (770, 930, "Talk button (red)", "no resistor", [(31, (200, 40, 40), "leg A"), (39, (130, 130, 130), "leg B")]),
-    "buzz": (980, 1140, "Buzzer KY-006", "middle pin empty", [(33, (240, 140, 30), "S"), (34, (130, 85, 40), "-")]),
-    "led": (1190, 1370, "LED KY-034", "middle pin empty", [(37, (60, 150, 70), "S"), (25, (150, 80, 200), "-")]),
+    "ok": (560, 720, "OK button (black)", "no resistor", [(29, (60, 110, 200), "leg A"), (30, (30, 30, 30), "leg B")]),
+    "talk": (770, 930, "Talk button (white)", "no resistor", [(31, (200, 40, 40), "leg A"), (39, (130, 130, 130), "leg B")]),
+    "buzz": (980, 1140, "Buzzer KY-006", "Joy-IT, middle pin empty", [(33, (240, 140, 30), "S"), (34, (130, 85, 40), "-")]),
 }
 used = {p for p, *_ in SCREEN} | {p for v in RIGHT.values() for p, *_ in v[4]}
 
@@ -70,8 +73,8 @@ d.text((115, 1230), "on the Pi, NOT on this header", font=f(26, True), fill=(255
 
 # right parts
 for key, (y0, y1, title, sub, wires) in RIGHT.items():
-    fill = {"ok": (245, 245, 245), "talk": (220, 60, 50), "buzz": (40, 40, 44), "led": (40, 40, 44)}[key]
-    txt = INK if key == "ok" else (255, 255, 255)
+    fill = {"ok": (20, 20, 22), "talk": (245, 245, 245), "buzz": (40, 40, 44), "led": (40, 40, 44)}[key]
+    txt = INK if key == "talk" else (255, 255, 255)
     d.rounded_rectangle((1850, y0, 2330, y1), radius=22, fill=fill, outline=INK, width=4)
     d.text((1960, y0 + 20), title, font=f(36, True), fill=txt)
     d.text((1960, y0 + 64), sub, font=f(24), fill=txt)
@@ -107,7 +110,7 @@ d.text((HX1 + 14, Y1 + PITCH * 0.5), "5 V: never!", font=f(24, True), fill=(220,
 y = 1720
 for line in ["1. Pin 1 = top end of the case, on the inner row (towards the middle of the Pi). Count from there: odd numbers inner, even numbers edge.",
              "2. Every wire is a jumper plug pushed straight onto its pin. Nothing gets bent. Pins 2 and 4 are 5 V: they would kill the screen.",
-             "3. Buttons need no resistor (the Pi has one inside). Only the LED gets the 100 Ω, in its S wire. Tape over the resistor.",
+             "3. Buttons need no resistor (the Pi has one inside).",
              "4. Check each wire against this picture before you plug in power."]:
     d.text((60, y), line, font=f(29), fill=INK); y += 52
 im.save(out)
