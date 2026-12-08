@@ -2,9 +2,15 @@
 
 hands-free voice notes for tradespeople: speak a short note on the job, get a structured record and an end-of-day report. everything runs on the device, no cloud.
 
+## Demo
+
+https://github.com/user-attachments/assets/b6011e88-1a8b-4dca-9cf6-f7f17a411c98
+
+29 seconds: the real device, filmed on 6 december 2026, then the laptop view and the work report as screen captures.
+
 ## Background
 
-built as a prototype at the ka:ignite hardware hackathon, held at KIT Nova in Karlsruhe, starting 4 december 2026. a team of four built it for the hackathon's edge ai challenge: speech-to-text and the language model run on the Raspberry Pi itself, with no cloud and no internet.
+built as a prototype at the [ka:ignite](https://ka-ignite.de/) hardware hackathon, held at KIT Nova in Karlsruhe, starting 4 december 2026. a team of four built it for the hackathon's edge ai challenge: speech-to-text and the language model run on the Raspberry Pi itself, with no cloud and no internet.
 
 the device was last run on 6 december 2026.
 
