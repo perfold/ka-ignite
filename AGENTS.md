@@ -4,25 +4,26 @@ Instructions for coding agents working in this repo. Read this before changing a
 
 ## Project
 
-A wearable prototype for tradespeople. The worker speaks a short note ("need two more boxes of 6x60 screws", "bathroom tiling done, three and a half hours"). The device turns it into structured records, the worker confirms each one on the device, and confirmed records become an end-of-day report that goes to a laptop over Bluetooth.
+TAKT is a wearable prototype for tradespeople. The worker speaks a short note ("need two more boxes of 6x60 screws", "bathroom tiling done, three and a half hours"). The device turns it into structured records, the worker confirms each one on the device, and confirmed records become an end-of-day report that goes to a laptop over Bluetooth.
 
 The worker uses the device through:
 
-- **Talk button (red):** press once to start recording, press again to stop. Recording also stops on its own after a few seconds of silence, picked up by the voice activity detector.
-- **OK button (white):** confirms the record shown on the screen.
-- **Buzzer (KY-006):** one beep when recording starts and two when it stops, plus beeps for new record, saved and error.
-- **Screen:** a Joy-IT RB-TFT1.8 (1.8 inch colour TFT, 128x160 pixels, ST7735R controller, SPI, 3.3 V). Shows what the device is doing (ready, recording, working) and each new record, which the worker confirms with OK.
-- **Mic:** an analog mic (DFRobot Analog Sound Sensor V2.2, DFR0034) in a pod on the collar. A Raspberry Pi Pico 2 WH reads it and sends the audio to the Pi over serial wires (UART), since the Pi 5 has no analog input.
+- **Talk button (white cap):** with no record on the screen, press once to start recording and again to stop. A forgotten recording stops by itself after 2 minutes. With a record on the screen, it discards that record instead.
+- **OK button (black cap):** confirms the record shown on the screen.
+- **Both buttons held for 2 s:** writes the day's report and sends it to the laptop over Bluetooth.
+- **Buzzer (Joy-IT KY-006, passive):** one beep when recording starts (once the earbuds' mic is really on), two when it stops, one long beep when recording can't start (earbuds not connected).
+- **Screen:** a Joy-IT RB-TFT1.8 (1.8 inch colour TFT, 128x160 pixels, ST7735R controller, SPI, 3.3 V). Shows what the device is doing (ready, recording, working) and each new record, which the worker confirms with OK or discards with talk.
+- **Mic:** Bluetooth earbuds (tested with soundcore V20i), using their hands-free mic at 16 kHz mono. `pipeline/record.py` records them with PipeWire's `pw-record`. Their Bluetooth address is in `data/earbuds`.
 
 Everything is saved and processed on the device. Finished reports go to a laptop over Bluetooth, which acts as the central workstation where they are viewed.
 
-There is no speaker, LED, camera or AI HAT in this version. The case, parts and wiring are in `docs/3d-print/README.md`, the build order in `docs/build/README.md`.
+There is no speaker, LED, camera, heatsink or AI HAT in this version, only a 30 mm fan. The case, parts and wiring are in `docs/3d-print/v5/README.md`, the build order in `docs/build/README.md`, setup in `README.md`.
 
 Target hardware is a Raspberry Pi 5 (8 GB, arm64). This is a hackathon prototype: prefer simple, working code over abstractions.
 
 ## Hard rules
 
-- **Offline only.** Everything must run on the Pi 5 with no network. No cloud APIs or hosted models at runtime. Downloading models during setup is fine. The only link off the device is Bluetooth to the workstation laptop, for finished reports.
+- **Offline only.** Everything must run on the Pi 5 with no network. No cloud APIs or hosted models at runtime. Downloading models during setup is fine. The only links off the device are Bluetooth: the earbuds for audio, and the workstation laptop for finished reports.
 - **arm64 Linux.** Avoid dependencies that only work on x86 or need CUDA. Develop on a laptop, but make sure each dependency installs on a Pi 5.
 - **Python 3.11+ with uv.** Add dependencies with `uv add`, run with `uv run`, commit `uv.lock`. No pip, no `requirements.txt`.
 - **Paths:** use `pathlib.Path`, resolved from the repo root, not the current working directory.
@@ -32,14 +33,14 @@ Target hardware is a Raspberry Pi 5 (8 GB, arm64). This is a hackathon prototype
 
 ## Layout
 
-| folder      | does                                                                                      |
-| ----------- | ----------------------------------------------------------------------------------------- |
-| `shared/`   | the record schema (`schema.sql`), used by every part                                      |
-| `pipeline/` | audio in -> pending record: wake word, voice activity detection, speech-to-text, LLM     |
-| `device/`   | hardware on the device: talk button, buzzer, Pico firmware and the serial audio link      |
-| `screen/`   | screen and OK button: shows the device state and each new record, OK confirms it          |
-| `outputs/`  | daily report and order list, sending them to the laptop over Bluetooth, the laptop view   |
-| `eval/`     | test notes, benchmarks, accuracy scoring                                                  |
+| folder      | does                                                                                                   |
+| ----------- | ------------------------------------------------------------------------------------------------------ |
+| `shared/`   | the record schema (`schema.sql`) and `db.py`, used by every part                                       |
+| `pipeline/` | audio in -> pending record: recording from the earbuds, speech-to-text, LLM, the worker service        |
+| `screen/`   | screen, both buttons and the buzzer: shows the device state and each new record, OK confirms it        |
+| `outputs/`  | note summaries, daily report and sheets, sending them to the laptop over Bluetooth, the laptop view    |
+| `system/`   | Pi setup scripts and the services that start the screen, worker and summaries on boot                 |
+| `eval/`     | test notes, benchmarks, accuracy scoring (not created yet)                                             |
 
 ## The contract: records
 
@@ -62,7 +63,7 @@ All parts talk through one SQLite file, `data/notes.db`, table `records`. There 
 | `vision_label` | text          | optional label from the image model                                |
 | `asr_ms`       | integer       | speech-to-text time on the device                                  |
 | `llm_ms`       | integer       | language model time on the device                                  |
-| `status`       | text          | `pending` or `confirmed`                                           |
+| `status`       | text          | `pending`, `confirmed` or `rejected`                               |
 | `created_at`   | text          | ISO 8601, local time                                               |
 
 Flow:
@@ -70,9 +71,10 @@ Flow:
 - `pipeline/` inserts rows with status `pending` and never changes them afterwards.
 - One recording can give several rows ("two boxes of screws and ten wall plugs"). They share a `note_id`.
 - If the language model can't make sense of a note, `pipeline/` still inserts one row with type `unknown` and the transcript, so nothing is lost.
-- The worker confirms a row on the device with the OK button, and `screen/` sets its status to `confirmed`. Reports read only `confirmed` rows. How to fix or delete a wrong record isn't decided yet.
+- The worker confirms a row on the device with the OK button, and `screen/` sets its status to `confirmed`. The talk button discards it instead: `screen/` sets `rejected` and the row stays, so nothing is lost. Reports read only `confirmed` rows. Fixing a wrong record on the device isn't built: discard it and record the note again.
 - Audio goes in `data/audio/`. This version has no camera, so `photo` and `vision_label` stay `NULL`.
 - Fields a record type doesn't use stay `NULL`.
+- `outputs/summarize.py` writes each note's summary, screen points and to-dos to `data/notes/<note_id>.json`, outside the database, so the schema stays as it is.
 
 Using the database:
 
@@ -85,23 +87,25 @@ Changing the schema needs agreement from the whole team. Never change it on your
 
 ## The screen
 
-- `screen/` reads `records`. Its only write is setting `status` to `confirmed` when the worker presses OK.
+- `screen/` reads `records`. Its only writes are setting `status` to `confirmed` (OK) or `rejected` (talk).
 - The last note's records are the rows with the newest `note_id`.
-- How `pipeline/` tells the screen the live state (ready, recording, working) isn't decided yet. Until it is, build against fake states.
+- Only one program can hold the buttons, so recording runs inside `screen/show.py`, which calls `pipeline/record.py`.
+- The live state is one word in `data/state`: `ready`, `recording`, `working` or `missed`. No file means `ready`. `screen/` writes `recording` when a recording starts, then `working` when it stops (`missed` for a slip under half a second). `pipeline/worker.py` writes `working` while it handles a note, then `ready`, or `missed` when it heard no speech.
 
 ## Hardware
 
 - The old `RPi.GPIO` library doesn't work on the Pi 5. Use `gpiozero` for pins, and check that any hardware library supports the Pi 5 before building on it.
-- Pins are final and listed in the Wiring table of `docs/3d-print/README.md`. The GPIO numbers code uses: talk button GPIO 6, OK button GPIO 5, buzzer GPIO 13 (passive, so it needs a tone, e.g. `gpiozero.TonalBuzzer`), screen DC GPIO 25 and RES GPIO 24 on SPI0 with CE0, Pico link on UART0 (`/dev/ttyAMA0`, GPIO 14 and 15).
-- SPI and UART have to be turned on first (`dtparam=spi=on` and `dtparam=uart0=on` in `/boot/firmware/config.txt`). That needs sudo, so ask your user to do it.
-- Joy-IT's example code for the screen uses `adafruit-circuitpython-rgb-display`. Add it with `uv add`, not pip.
-- Mic (DFRobot Analog Sound Sensor V2.2): start with the wiring in `docs/3d-print/README.md`. Its schematic suggests the output sits at 0 V and the amplifier clips at 3.3 V, so it may need a 10 kΩ resistor from 3V3 OUT to the signal wire, a 1 kΩ resistor in series into GP26, and 5 V from VSYS (pin 39). VBUS has no power without a USB cable. Step 2 of `docs/build/README.md` has the check that decides. Not tested on hardware yet.
-- The Pico samples at a steady rate with DMA (C or Arduino code, not a Python loop), filters and downsamples to 16 kHz, and sends 16-bit samples. The serial link at 921600 baud carries about 92 KB/s: enough for 16 kHz audio (32 KB/s), not for raw 48 kHz.
-- Record one clip through the mic and run `pipeline/transcribe.py` on it before building more around it. The gain is fixed, so test at the distance the device will be worn.
+- Pins are final and listed in the Wiring table of `docs/3d-print/v5/README.md`. The GPIO numbers code uses: talk button GPIO 6, OK button GPIO 5, buzzer GPIO 13 (passive, so it needs a tone, e.g. `gpiozero.TonalBuzzer`), screen DC GPIO 25 and RES GPIO 24 on SPI0 with CE0.
+- SPI has to be turned on first (`dtparam=spi=on` in `/boot/firmware/config.txt`). That needs sudo, so ask your user to do it.
+- The screen code uses `adafruit-circuitpython-rgb-display`, as in Joy-IT's example. Add packages with `uv add`, not pip.
+- Mic: the earbuds' hands-free mic needs PipeWire with Bluetooth support, plus a WirePlumber setting so it works without a desktop login (step 3 of the Pi setup in `README.md`). `pw-record` quietly records silence from another source when the earbuds' mic isn't there, so `pipeline/record.py` waits for it before recording.
+- Speech-to-text is clearly worse on earbud audio than on phone clips. Test changes on clips recorded through the earbuds (`uv run python -m pipeline.record`), not only on phone recordings.
+- Cooling is only the fan. With it alone the Pi reached 85 °C within 40 s of language model load and slowed itself down, so measure timings on the Pi, not the laptop.
+- The device last ran on 6 December 2026. Anything changed after that hasn't run on the hardware.
 
 ## Measure every model step
 
-This project reports on-device timings. Every model step (wake word, voice activity detection, speech-to-text, LLM) prints how long it took in milliseconds, e.g. `asr: 412 ms`. Keep benchmark scripts and results in `eval/`.
+This project reports on-device timings. Every model step (speech-to-text, LLM, note summaries) prints how long it took in milliseconds, e.g. `asr: 412 ms`. Keep benchmark scripts and results in `eval/`.
 
 ## Style
 
